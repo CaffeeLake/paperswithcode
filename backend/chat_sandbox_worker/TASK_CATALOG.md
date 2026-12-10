@@ -61,8 +61,8 @@ The goal is to split up those tasks in the future.
 - `graph-machine-learning` — Graph Machine Learning
 - `recommendation-systems` — Recommendation Systems
 - `causal-inference` — Causal Inference
-- `time-series-forecasting` — Time-series forecasting
 - `tabular-learning` — Tabular Learning
+- `time-series-forecasting` — Time-series forecasting
 - `materials-and-chemistry` — Materials & Chemistry
 - `brain-computer-interface` — Brain-Computer Interface
 - `finance` — Finance
@@ -79,8 +79,8 @@ The goal is to split up those tasks in the future.
 - `video-editing` — Video Editing
 - `video-segmentation` — Video segmentation
 - `object-tracking` — Object Tracking
-- `video-compression` — Video Compression
 - `video-text-retrieval` — Video-Text Retrieval
+- `video-compression` — Video Compression
 - `video-captioning` — Video Captioning
 - `video-frame-interpolation` — Video frame interpolation
 - `video-super-resolution` — Video super-resolution
@@ -333,6 +333,7 @@ This compact index contains every current task and subtask. Treat names and slug
 - `referring-video-object-segmentation` — Referring Video Object Segmentation
 - `reinforcement-learning` — Reinforcement Learning
 - `relation-extraction` — Relation Extraction
+- `remote-photoplethysmography` — Remote Photoplethysmography
 - `remote-sensing` — Remote Sensing
 - `retrieval` — Retrieval
 - `retrieval-augmented-generation` — Retrieval-Augmented Generation
