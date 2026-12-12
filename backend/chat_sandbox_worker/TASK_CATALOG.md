@@ -20,8 +20,8 @@ The goal is to split up those tasks in the future.
 - `speaker-verification` — Speaker Verification
 - `audio-compression` — Audio Compression
 - `speech-translation` — Speech Translation
-- `audio-source-separation` — Audio Source Separation
 - `speech-to-speech` — Speech-to-Speech
+- `audio-source-separation` — Audio Source Separation
 - `speaker-diarization` — Speaker Diarization
 - `voice-cloning` — Voice cloning
 
@@ -79,8 +79,8 @@ The goal is to split up those tasks in the future.
 - `video-editing` — Video Editing
 - `video-segmentation` — Video segmentation
 - `object-tracking` — Object Tracking
-- `video-text-retrieval` — Video-Text Retrieval
 - `video-compression` — Video Compression
+- `video-text-retrieval` — Video-Text Retrieval
 - `video-captioning` — Video Captioning
 - `video-frame-interpolation` — Video frame interpolation
 - `video-super-resolution` — Video super-resolution
