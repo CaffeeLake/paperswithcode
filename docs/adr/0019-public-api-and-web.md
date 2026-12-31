@@ -4,6 +4,16 @@ Status: accepted
 
 Decisions moved out of backend code comments. Each section names the code it governs; update or remove a section when that code changes.
 
+## API keys are per account, hash-only, and quota the account rather than the key
+
+A signed-in Hugging Face account may hold at most five active API keys. Keys and quotas are owned by the immutable HF subject (the session `sub`), not the renameable username, so a rename never orphans keys. Quotas belong to the account: every key of one subject draws on one shared allowance, so minting more keys never raises throughput. `api_quota_accounts` holds an optional tier (`standard` or `partner`) and per-window overrides (minute, hour, day, month; zero blocks that window); an account without a row is `standard`. Defaults per account are standard 300/minute, 5,000/hour, 50,000/day, 500,000/month and partner 1,200/minute, 30,000/hour, 500,000/day, 10,000,000/month; anonymous callers get 120/minute, 1,000/hour, 5,000/day, 50,000/month per visitor address. The month window is the calendar month in UTC, not a rolling 30 days, so the reset date is predictable.
+
+A key is `pwc_<8 lowercase base32 chars>_<43 base62 chars>` (about 256 bits of secret entropy). The `pwc_<prefix>` part is a public display identifier; only the SHA-256 hex of the full key is stored, the same approach as paper-edit tokens, and lookup is an equality match on that hash, so no plaintext comparison happens and a database leak exposes no usable key. The full key is returned exactly once, at creation. Creating a key requires a sign-in at most 15 minutes old (`fresh_auth_required`) and passes the central cookie CSRF origin check; revocation is owner-scoped, idempotent, and answers 404 for another account's key. All responses send `Cache-Control: no-store`, and the routes stay out of the public OpenAPI because that schema is an explicit allowlist.
+
+Keys are presented as `Authorization: Bearer pwc_…`. Paper-edit tokens also use Bearer, so a `pwc_` bearer is recognised first and rejected on mutation routes; it never reaches paper-edit authentication. This release only issues keys and stores quotas; enforcing them on public reads comes in a later change.
+
+Code: `backend/services/api_keys.py`, `backend/routers/api_keys.py`, `backend/utils/auth.py::_require_mutator`, `backend/utils/auth.py::require_recent_user`, `backend/database/migrations/add_api_keys.sql`
+
 ## Author photos are served immutable because URLs carry the digest
 
 Author photo URLs embed the digest of the image bytes, so a given URL always maps to the same content. The endpoint therefore sends one-year immutable Cache-Control and CDN-Cache-Control headers; changing a photo must change its URL, never its bytes under the old URL.
@@ -14,7 +24,7 @@ Code: `backend/routers/authors.py::get_author_photo`
 
 Benchmark results pages rank for '<model> benchmarks' queries. Their titles cap the model name at 40 characters and the whole title at 75 so the name and benchmark list stay within what search engines display before the ' | Papers with Code' suffix.
 
-Code: `backend/services/paper_seo_service.py`
+Code: `backend/services/papers/seo.py`
 
 ## CSP report endpoint is exempt from CSRF origin checks
 
@@ -69,6 +79,12 @@ Code: `backend/services/auth_session_service.py`
 FastAPI matches routes in declaration order, so a literal path such as /me/topics/order or /research/topics/featured must be declared before /me/topics/{topic_id} or /research/topics/{topic_id}; otherwise the literal segment is parsed as an id.
 
 Code: `backend/routers/research.py::reorder_topics`, `backend/routers/research.py::featured_topics`
+
+## Catalog rate limits key on the Cloudflare visitor address
+
+The public catalog limit_req zones key on CF-Connecting-IP only when the connection comes from Cloudflare's published edge ranges, and on the peer address otherwise, including for requests that carry CF-Worker, which Cloudflare adds to Worker subrequests from any account. Keying on the peer alone gave every visitor routed through one edge a shared counter, while a single client spread across edges got several. nginx forwards the chosen key as X-PwC-Client-Addr so the RateLimit header mirror counts the same identity; the backend trusts that header only from the unix socket or loopback. The Cloudflare ranges are listed in each site config and must follow https://www.cloudflare.com/ips/. The list zone's burst (6) stays below the eight concurrent catalog requests a backend worker admits, so one client within its limit cannot fill a worker's catalog slots.
+
+Code: `deploy/nginx/paperswithcode.co.conf`, `backend/utils/client_ip.py::get_rate_limit_client`, `backend/services/public_rate_limit.py::LIST_ZONE`
 
 ## MCP reads the catalog through a loopback-only nginx bridge
 
@@ -134,7 +150,7 @@ Code: `backend/tests/paper/test_cleanup_characterization.py::FRONTEND_PAPER_FIEL
 
 Paper card relations include author links only for the first CARD_AUTHOR_LINKS (3) authors, matching the three names the frontend PaperCard shows. This keeps long author lists out of feed and list payloads; detail endpoints request the full list. Changing how many names PaperCard displays requires changing the constant.
 
-Code: `backend/services/paper_relation_loader.py::CARD_AUTHOR_LINKS`, `backend/services/paper_relation_loader.py::PaperRelationLoader._load_card_relations`
+Code: `backend/services/papers/relation_loader.py::CARD_AUTHOR_LINKS`, `backend/services/papers/relation_loader.py::PaperRelationLoader._load_card_relations`
 
 ## Paper detail suggested_questions is always a list
 

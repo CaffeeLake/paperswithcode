@@ -89,7 +89,7 @@ class ChatModelSettings(BaseModel):
 class ChatOpenAIBudgetSettings(BaseModel):
     """Direct-OpenAI pricing, allowances, and rate limits."""
 
-    chat_openai_pricing_verified_at: str = Field(default="2026-11-29")
+    chat_openai_pricing_verified_at: str = Field(default="2026-12-30")
     chat_openai_pricing_max_age_days: int = Field(default=30, ge=1, le=90)
     chat_openai_input_microusd_per_million_tokens: int = Field(default=100_000, ge=1)
     chat_openai_cached_input_microusd_per_million_tokens: int = Field(
@@ -156,7 +156,7 @@ class ChatOpenRouterSettings(BaseModel):
     chat_openrouter_user_tracking_secret: str = Field(
         default="", description="HMAC secret for opaque OpenRouter user tracking"
     )
-    chat_openrouter_pricing_verified_at: str = Field(default="2026-11-29")
+    chat_openrouter_pricing_verified_at: str = Field(default="2026-12-30")
     chat_openrouter_pricing_max_age_days: int = Field(default=30, ge=1, le=90)
     chat_openrouter_reconciliation_stale_minutes: int = Field(
         default=15, ge=1, le=24 * 60
@@ -319,7 +319,6 @@ class ChatExternalPiSettings(BaseModel):
     chat_remote_read_enabled: bool = Field(default=False)
     chat_safe_cli_fast_path_enabled: bool = Field(default=False)
     chat_lazy_workspace_enabled: bool = Field(default=False)
-    chat_durable_turn_dispatch_enabled: bool = Field(default=False)
     chat_turn_event_journal_schema_enabled: bool = Field(default=False)
     chat_turn_event_replay_grace_seconds: int = Field(default=300, ge=30, le=3600)
     chat_turn_event_cleanup_batch_size: int = Field(default=100, ge=1, le=100)
@@ -336,32 +335,12 @@ class ChatExternalPiSettings(BaseModel):
 
 
 class ChatArtifactSettings(BaseModel):
-    """Artifacts, Posterly, LaTeX papers, and MCP Apps."""
+    """Artifacts, Posterly, and MCP Apps."""
 
     chat_excalidraw_enabled: bool = Field(default=False)
     chat_mcp_apps_host_enabled: bool = Field(default=False)
     chat_artifacts_enabled: bool = Field(default=False)
     chat_posterly_enabled: bool = Field(default=False)
-    chat_latex_paper_enabled: bool = Field(default=False)
-    chat_latex_paper_timeout_seconds: float = Field(default=600, ge=60, le=600)
-    chat_latex_paper_max_tool_rounds: int = Field(default=12, ge=3, le=20)
-    chat_latex_paper_max_tool_calls: int = Field(default=30, ge=12, le=40)
-    chat_latex_paper_max_direct_search_calls: int = Field(default=8, ge=1, le=8)
-    chat_latex_compiler_jobs_enabled: bool = Field(default=False)
-    chat_latex_compiler_qualification_mode: bool = Field(default=False)
-    chat_latex_compiler_hf_sandbox_image: str = Field(default="", max_length=1000)
-    chat_latex_compiler_hf_sandbox_namespace: str = Field(default="", max_length=128)
-    chat_latex_compiler_hf_sandbox_token: str = Field(default="")
-    chat_latex_compiler_hf_sandbox_flavor: Literal["cpu-basic", "cpu-upgrade"] = Field(
-        default="cpu-upgrade"
-    )
-    chat_latex_compiler_hf_sandbox_idle_timeout_seconds: int = Field(
-        default=180, ge=60, le=600
-    )
-    chat_latex_compiler_hf_sandbox_egress_policy_attestation: str = Field(
-        default="", max_length=128
-    )
-    chat_latex_compiler_signing_private_key: str = Field(default="")
     chat_artifact_shared_preview_enabled: bool = Field(default=False)
     chat_artifact_storage_backend: Literal["local", "hf_bucket"] = Field(
         default="local"
@@ -440,8 +419,8 @@ class ChatToolSettings(BaseModel):
         default=16 * 1024, ge=4 * 1024, le=16 * 1024
     )
     chat_web_search_query_max_chars: int = Field(default=500, ge=1, le=500)
-    chat_web_search_monthly_warning_calls: int = Field(default=5000, ge=1)
-    chat_web_search_monthly_hard_calls: int = Field(default=6000, ge=1)
+    chat_web_search_monthly_warning_calls: int = Field(default=8000, ge=1)
+    chat_web_search_monthly_hard_calls: int = Field(default=10000, ge=1)
     chat_web_search_transient_cooldown_seconds: int = Field(default=60, ge=5, le=3600)
     chat_web_search_domain_denylist: str = Field(default="")
     chat_hf_catalog_enabled: bool = Field(default=False)
@@ -556,15 +535,8 @@ class ChatGatewaySettings(BaseModel):
 
 
 class ChatObservabilitySettings(BaseModel):
-    """Trace export to Trackio and Langfuse."""
+    """Read access to historical Langfuse chat traces."""
 
-    chat_trackio_enabled: bool = Field(default=False)
-    chat_trackio_url: str = Field(
-        default="",
-        pattern=r"^(https://[a-z0-9][a-z0-9-]*\.hf\.space/?)?$",
-    )
-    chat_trackio_hf_token: str = Field(default="", repr=False)
-    chat_trackio_project: str = Field(default="pwc-chat", min_length=1, max_length=100)
     chat_langfuse_enabled: bool = Field(default=False)
     chat_langfuse_trace_content_access_enabled: bool = Field(default=False)
 

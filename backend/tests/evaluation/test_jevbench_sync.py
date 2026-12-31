@@ -29,9 +29,9 @@ from backend.models.database import (
     TaskDataset,
     TaskDatasetMetric,
 )
-from backend.services import jevbench_sync_service as service
-from backend.services.carbon_board_syncs import BOARD_SYNCS
-from backend.services.jevbench_sync_service import (
+from backend.services.leaderboard_sync import jevbench as service
+from backend.services.leaderboard_sync.boards import BOARD_SYNCS
+from backend.services.leaderboard_sync.jevbench import (
     BOARD,
     JEVBENCH_API_URL,
     METRIC_NAME,
@@ -39,7 +39,7 @@ from backend.services.jevbench_sync_service import (
     fetch_jevbench,
     parse_jevbench,
 )
-from backend.services.live_leaderboard_sync import LiveLeaderboardSyncService
+from backend.services.leaderboard_sync.engine import LiveLeaderboardSyncService
 
 
 @compiles(BigInteger, "sqlite")
@@ -200,6 +200,10 @@ def _broken(change) -> str:
             "unranked or stale row: Drex Max",
         ),
         (
+            _broken(lambda p: _system(p, "drex-max").update(method=None)),
+            "unranked or stale row: Drex Max",
+        ),
+        (
             _broken(lambda p: _system(p, "drex-max").update(composite_score=99)),
             "out of rank order: Drex Max",
         ),
@@ -216,6 +220,21 @@ def _broken(change) -> str:
 def test_parser_fails_loudly_on_layout_changes(text, message):
     with pytest.raises(ValueError, match=message):
         parse_jevbench(text)
+
+
+def test_parser_keeps_ranked_rows_over_the_quality_view_cap():
+    payload = _payload()
+    _system(payload, "drex-max")["listing"] = "ranked_over_cap"
+    entries = {entry.name: entry for entry in parse_jevbench(json.dumps(payload))}
+    assert len(entries) == 48
+    assert entries["Drex Max"].value == Decimal("75.38")
+
+
+def test_parser_keeps_rows_remeasured_under_the_current_method():
+    payload = _payload()
+    _system(payload, "drex-max").update(method=None, remeasured_in="v1.8.40")
+    entries = {entry.name: entry for entry in parse_jevbench(json.dumps(payload))}
+    assert entries["Drex Max"].value == Decimal("75.38")
 
 
 def test_vendor_is_stripped_only_as_a_whole_trailing_parenthetical():

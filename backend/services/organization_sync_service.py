@@ -8,9 +8,11 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from typing import Any
 
+import httpx
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from backend.database.organizations_setup.merged_organizations import merged_into
 from backend.database.organizations_setup.organizations import (
     BY_PWC_SLUG,
     FeaturedOrganization,
@@ -20,8 +22,9 @@ from backend.models.database import Organization, Paper, PaperOrganization
 from backend.services.hf_organization_service import (
     HFOrganizationClient,
     HFOrganizationData,
+    HFOrganizationError,
 )
-from backend.services.paper_ingestion_service import (
+from backend.services.papers.ingestion import (
     PaperIngestionError,
     PaperIngestionService,
 )
@@ -146,6 +149,11 @@ class OrganizationSyncService:
         requested_slug = slugify(slug or normalized_hf_slug)
         if not requested_slug:
             raise CatalogConflictError("Organization slug must not be empty")
+        merged = merged_into(requested_slug, normalized_hf_slug)
+        if merged is not None:
+            raise CatalogConflictError(
+                f"Organization {normalized_hf_slug!r} was merged into {merged!r}"
+            )
 
         slug_match = (
             self.db.query(Organization)
@@ -235,7 +243,7 @@ class OrganizationSyncService:
                     if organization.logo_data != logo_data:
                         organization.logo_data = logo_data
                         organization.logo_mime_type = logo_mime_type
-                except Exception as exc:
+                except (HFOrganizationError, httpx.HTTPError, ValueError) as exc:
                     logger.warning(
                         "organization_logo_refresh_failed slug=%s error=%s",
                         manifest.slug,

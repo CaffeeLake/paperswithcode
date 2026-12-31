@@ -17,7 +17,7 @@ from sqlalchemy.orm import Session
 
 from backend.config import Settings
 from backend.models.database import ChatOpenRouterProviderCall
-from backend.services.chat_openai_budget_service import (
+from backend.services.chat_spend.openai_budget import (
     ChatOpenAIBudgetService,
     OpenAIBudgetError,
     OpenAIBudgetExhausted,
@@ -25,20 +25,22 @@ from backend.services.chat_openai_budget_service import (
     OpenAIRequestBounds,
     actual_usage_microusd,
 )
-from backend.services.chat_openai_usage_extractor import ExtractedOpenAIUsage
+from backend.services.chat_spend.openai_usage_extractor import ExtractedOpenAIUsage
 from backend.services.chat_provider_gateway.lifecycle import (
     ProviderError,
     ProviderReservationRejected,
     UsageStream,
 )
-from backend.services.openrouter_budget_service import (
+from backend.services.chat_spend.openrouter_budget import (
     OpenRouterBudgetExceeded,
     OpenRouterBudgetUnavailable,
     require_openrouter_budget,
 )
-from backend.services.openrouter_byok_service import OpenRouterBYOKService
-from backend.services.openrouter_usage_extractor import ExtractedOpenRouterUsage
-from backend.services.openrouter_user_budget_service import (
+from backend.services.chat_spend.openrouter_byok import OpenRouterBYOKService
+from backend.services.chat_spend.openrouter_usage_extractor import (
+    ExtractedOpenRouterUsage,
+)
+from backend.services.chat_spend.openrouter_user_budget import (
     PUBLIC_SUPPORT_URL,
     OpenRouterAbuseLimitExceeded,
     OpenRouterMonthlyBudgetExhausted,
@@ -85,7 +87,6 @@ class OpenAIResponsesLedger:
     name: str = "openai"
     metered: bool = True
     call_id: uuid.UUID | None = None
-    reserved_microusd: int | None = None
 
     async def reserve(
         self, db: Session, *, turn_id: uuid.UUID, call_sequence: int
@@ -94,7 +95,7 @@ class OpenAIResponsesLedger:
             self.capability_id, f"openai-provider-call:{call_sequence}"
         )
         try:
-            reservation = ChatOpenAIBudgetService(db, self.settings).reserve_call(
+            ChatOpenAIBudgetService(db, self.settings).reserve_call(
                 owner_id=self.owner_id,
                 turn_id=turn_id,
                 call_id=self.call_id,
@@ -137,16 +138,9 @@ class OpenAIResponsesLedger:
             raise ProviderReservationRejected(
                 "openai_unavailable", status_code=503, detail=openai_unavailable()
             ) from None
-        self.reserved_microusd = reservation.reserved_microusd
 
     def mark_dispatched(self, db: Session) -> None:
         ChatOpenAIBudgetService(db, self.settings).mark_dispatched(self.call_id)
-
-    def trace_accounting(self) -> dict[str, Any]:
-        return {
-            "accounting_call_id": str(self.call_id),
-            "reserved_microusd": self.reserved_microusd,
-        }
 
     def mark_unknown(self, db: Session, error_code: str) -> None:
         ChatOpenAIBudgetService(db, self.settings).mark_cost_unknown(
@@ -286,9 +280,6 @@ class OpenRouterFundedLedger:
     def mark_dispatched(self, db: Session) -> None:
         OpenRouterUserBudgetService(db, self.settings).mark_dispatched(self.call_id)
 
-    def trace_accounting(self) -> dict[str, Any]:
-        return {}
-
     def mark_unknown(self, db: Session, error_code: str) -> None:
         del error_code
         OpenRouterUserBudgetService(db, self.settings).mark_cost_unknown(self.call_id)
@@ -358,9 +349,6 @@ class UserBilledLedger:
 
     def mark_dispatched(self, db: Session) -> None:
         del db
-
-    def trace_accounting(self) -> dict[str, Any]:
-        return {}
 
     def mark_unknown(self, db: Session, error_code: str) -> None:
         del db, error_code

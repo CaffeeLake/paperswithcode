@@ -314,8 +314,9 @@ sudo python deploy/configure_host_env.py \
 
 The application records content-free attempt, success/failure, latency, result
 count, provider-reported cost, and opaque-owner concentration telemetry. The
-admin dashboard warns at 5,000 provider attempts and the application circuit
-opens at 6,000 per UTC month (runtime validation caps it at 6,000); configure
+admin dashboard warns at 8,000 provider attempts and the application circuit
+opens at 10,000 per UTC month (runtime validation caps it at 10,000, about
+$70 at Exa's $7 per 1,000 searches); configure
 Exa account-level paid-tier spend alerts
 as the outer backstop. For emergency abuse response, set
 `PWC_CHAT_WEB_SEARCH_DOMAIN_DENYLIST` to a comma-separated hostname list and
@@ -377,19 +378,16 @@ scheduler tail latency without changing the circuit's worst-case resource rate.
 Reapplying the qualified capacity shape preserves an explicit blank-pool toggle;
 pool enablement and disablement remain separate operator actions.
 
-Durable turn dispatch (`PWC_CHAT_DURABLE_TURN_DISPATCH_ENABLED=true`) is on in
-both environments and is part of the durable external Pi profile. The staging
-gates remain available for requalification from the active immutable release:
-`backend.scripts.qualify_chat_durable_dispatch` with `--audit-disabled-only`
-(refuses an enabled bridge) or `--qualify-enabled-only` (refuses a disabled
-bridge) and `--confirm QUALIFY_STAGING_DURABLE_DISPATCH`; it runs the catalog
-inspection in a database-enforced read-only transaction and never calls a
-model, provider, sandbox, or user-visible chat route. Run gates as
-`pwc-staging` with `/etc/paperswithcode/staging.env` and the release's
-`runtimes/<uv-lock-sha256>/bin/python`, with `PWC_RELEASE_ID` and
+Durable turn dispatch is the only chat turn path in every environment; the
+former `PWC_CHAT_DURABLE_TURN_DISPATCH_ENABLED` flag is retired, and a leftover
+line in a host env file is ignored. The staging gate remains available for
+requalification: `backend.scripts.qualify_chat_durable_dispatch` with
+`--confirm QUALIFY_STAGING_DURABLE_DISPATCH` (`--qualify-enabled-only` is still
+accepted); it runs the catalog inspection in a database-enforced read-only
+transaction and never calls a model, provider, sandbox, or user-visible chat
+route. Run it as `pwc-staging` with `/etc/paperswithcode/staging.env` and the
+release's `runtimes/<uv-lock-sha256>/bin/python`, with `PWC_RELEASE_ID` and
 `PWC_CHAT_WORKER_CONTRACT_VERSION` taken from the release's `release.json`.
-`configure_host_env.py --staging-chat-durable-dispatch-{enable,disable}-only`
-toggles only that flag; follow it with an exact-SHA `--refresh-environment`.
 
 ### Chat capacity tiers
 

@@ -7,14 +7,17 @@ from unittest.mock import Mock
 import pytest
 
 from backend.models.database import PaperXThread
-from backend.services import x_thread_service
+from backend.services.x_social import threads as x_thread_service
 from backend.services.catalog_errors import CatalogValidationError
-from backend.services.paper_association_service import PaperAssociationService
-from backend.services.pending_edit_errors import PendingEditError
-from backend.services.pending_edit_payloads import payload_is_noop, validate_payload
-from backend.services.x_thread_service import (
+from backend.services.papers.association import PaperAssociationService
+from backend.services.pending_edits.errors import PendingEditError
+from backend.services.pending_edits.payloads import payload_is_noop, validate_payload
+from backend.services.x_social.threads import (
     X_THREAD_FIELDS,
+    fetch_x_post_preview,
     parse_x_post_id,
+    preview_from_fxtwitter,
+    preview_from_oembed,
     preview_from_syndication,
 )
 
@@ -169,6 +172,170 @@ def test_preview_picks_a_sidebar_sized_video(media, video_url):
 def test_unavailable_post_is_rejected():
     with pytest.raises(CatalogValidationError, match="unavailable"):
         preview_from_syndication({"__typename": "TweetTombstone"})
+
+
+OEMBED = {
+    "author_name": "Artem Zholus",
+    "author_url": "https://x.com/artemZholus",
+    "html": (
+        '<blockquote class="twitter-tweet"><p lang="en" dir="ltr">'
+        "Introducing RoboJEPA &amp; friends.<br><br>Code: "
+        '<a href="https://t.co/Dk9zq7zN1k">https://t.co/Dk9zq7zN1k</a> '
+        '<a href="https://t.co/HVb4W0Ahkg">pic.twitter.com/HVb4W0Ahkg</a></p>'
+        "&mdash; Artem Zholus (@artemZholus) "
+        '<a href="https://x.com/artemZholus/status/2108983104178213096">'
+        "October 10, 2026</a></blockquote>"
+    ),
+}
+
+
+def test_oembed_preview_reads_author_text_and_post_time():
+    preview = preview_from_oembed("2108983104178213096", OEMBED)
+
+    assert preview.url == "https://x.com/artemZholus/status/2108983104178213096"
+    assert preview.author_name == "Artem Zholus"
+    assert preview.author_handle == "artemZholus"
+    assert (
+        preview.text
+        == "Introducing RoboJEPA & friends.\n\nCode: https://t.co/Dk9zq7zN1k"
+    )
+    assert preview.posted_at == datetime(2026, 10, 10, 18, 8, 49, 704000, tzinfo=UTC)
+    assert preview.author_avatar_url is None
+    assert preview.media_url is None
+    assert preview.like_count is None
+
+
+def test_oembed_preview_has_no_time_for_pre_snowflake_posts():
+    assert preview_from_oembed("20", OEMBED).posted_at is None
+
+
+def _response(status, body=None, content_type="application/json"):
+    return SimpleNamespace(
+        status_code=status,
+        headers={"content-type": content_type},
+        json=lambda: body,
+    )
+
+
+FX_URL = x_thread_service.FXTWITTER_URL.format(tweet_id="2108983104178213096")
+FXTWITTER = {
+    "code": 200,
+    "message": "OK",
+    "tweet": {
+        "id": "2108983104178213096",
+        "text": "Introducing RoboJEPA &amp; friends.\n\nCode: http://robojepa.github.io",
+        "created_timestamp": 1791655729,
+        "likes": 814,
+        "replies": 39,
+        "author": {
+            "name": "Artem Zholus",
+            "screen_name": "artemZholus",
+            "avatar_url": "https://pbs.twimg.com/profile_images/1/a_200x200.jpg",
+        },
+        "media": {
+            "all": [
+                {
+                    "type": "video",
+                    "url": "https://video.twimg.com/1/vid/1920x1080/x.mp4",
+                    "thumbnail_url": "https://pbs.twimg.com/amplify_video_thumb/1/img/x.jpg",
+                    "variants": [
+                        {
+                            "bitrate": 0,
+                            "content_type": "application/x-mpegURL",
+                            "url": "https://video.twimg.com/1/pl/x.m3u8",
+                        },
+                        {
+                            "bitrate": 832000,
+                            "content_type": "video/mp4",
+                            "url": "https://video.twimg.com/1/vid/640x360/x.mp4",
+                        },
+                        {
+                            "bitrate": 2176000,
+                            "content_type": "video/mp4",
+                            "url": "https://video.twimg.com/1/vid/1280x720/x.mp4",
+                        },
+                    ],
+                }
+            ]
+        },
+    },
+}
+
+
+def test_fxtwitter_preview_has_avatar_media_and_counts():
+    preview = preview_from_fxtwitter(FXTWITTER)
+
+    assert preview.url == "https://x.com/artemZholus/status/2108983104178213096"
+    assert preview.author_handle == "artemZholus"
+    assert preview.author_avatar_url == (
+        "https://pbs.twimg.com/profile_images/1/a_200x200.jpg"
+    )
+    assert preview.text == (
+        "Introducing RoboJEPA & friends.\n\nCode: http://robojepa.github.io"
+    )
+    assert preview.posted_at == datetime(2026, 10, 10, 18, 8, 49, tzinfo=UTC)
+    assert (preview.like_count, preview.reply_count) == (814, 39)
+    assert preview.media_type == "video"
+    assert preview.media_url == "https://pbs.twimg.com/amplify_video_thumb/1/img/x.jpg"
+    assert preview.video_url == "https://video.twimg.com/1/vid/640x360/x.mp4"
+
+
+def test_fxtwitter_photo_drops_size_query():
+    media = {"type": "photo", "url": "https://pbs.twimg.com/media/p.jpg?name=orig"}
+    payload = FXTWITTER | {"tweet": FXTWITTER["tweet"] | {"media": {"all": [media]}}}
+
+    preview = preview_from_fxtwitter(payload)
+
+    assert (preview.media_url, preview.media_type, preview.video_url) == (
+        "https://pbs.twimg.com/media/p.jpg",
+        "photo",
+        None,
+    )
+
+
+def test_refused_syndication_falls_back_to_fxtwitter(monkeypatch):
+    responses = {
+        x_thread_service.SYNDICATION_URL: _response(403, {"error": "Forbidden."}),
+        FX_URL: _response(200, FXTWITTER),
+    }
+    monkeypatch.setattr(x_thread_service.httpx, "get", lambda url, **_: responses[url])
+
+    assert fetch_x_post_preview("2108983104178213096").like_count == 814
+
+
+def test_unavailable_fxtwitter_falls_back_to_oembed(monkeypatch):
+    responses = {
+        x_thread_service.SYNDICATION_URL: _response(403, {"error": "Forbidden."}),
+        FX_URL: _response(200, "<html>", content_type="text/html"),
+        x_thread_service.OEMBED_URL: _response(200, OEMBED),
+    }
+    monkeypatch.setattr(x_thread_service.httpx, "get", lambda url, **_: responses[url])
+
+    preview = fetch_x_post_preview("2108983104178213096")
+
+    assert preview.author_handle == "artemZholus"
+
+
+def test_syndication_preview_is_used_when_available(monkeypatch):
+    get = Mock(return_value=_response(200, POST))
+    monkeypatch.setattr(x_thread_service.httpx, "get", get)
+
+    assert fetch_x_post_preview("2108983104178213096").like_count == 729
+    assert get.call_count == 1
+
+
+def test_missing_post_is_rejected_by_both_sources(monkeypatch):
+    responses = {
+        x_thread_service.SYNDICATION_URL: _response(403, {"error": "Forbidden."}),
+        x_thread_service.FXTWITTER_URL.format(tweet_id="1"): _response(
+            200, {"code": 404, "message": "NOT_FOUND"}
+        ),
+        x_thread_service.OEMBED_URL: _response(404, content_type="text/html"),
+    }
+    monkeypatch.setattr(x_thread_service.httpx, "get", lambda url, **_: responses[url])
+
+    with pytest.raises(CatalogValidationError, match="not found"):
+        fetch_x_post_preview("1")
 
 
 def test_pending_edit_payload_validates_and_detects_noop():

@@ -47,12 +47,13 @@ from backend.services.external_resource_service import (
     ExternalResourceInput,
     ExternalResourceService,
 )
-from backend.services.paper_ingestion_service import PaperIngestionService
+from backend.services.papers.ingestion import PaperIngestionService
 from backend.services.trending_model_resolution_service import (
     TrendingModelResolutionService,
 )
 from backend.utils.slug_utils import slugify
 from backend.utils.urls import get_paper_route_identifier
+from backend.utils.time import utc_now
 
 TRIGGER = "benchmark-gap-cron"
 POLICY_VERSION = "benchmark-gap-v1"
@@ -69,16 +70,16 @@ RECHECK_PRIORITY = 60
 ACTIVE_JOB_STATUSES = ("queued", "dispatching", "running")
 
 
-def _now() -> datetime:
-    return datetime.now(UTC)
-
-
 def _name_key(value: str | None) -> str:
     return re.sub(r"[^a-z0-9]", "", (value or "").lower())
 
 
 def _utc_midnight(now: datetime) -> datetime:
     return datetime.combine(now.date(), datetime.min.time(), UTC)
+
+
+def _deferred_until(now: datetime, days: int) -> datetime:
+    return _utc_midnight(now + timedelta(days=days))
 
 
 def _leading(votes: Counter) -> set:
@@ -128,9 +129,7 @@ def _paper_url(paper: Paper) -> str:
 class BenchmarkGapReviewService:
     def __init__(self, db: Session, settings: Settings, job_service=None) -> None:
         if job_service is None:
-            from backend.services.codex_add_evals_service import (  # noqa: PLC0415
-                codex_paper_job_service,
-            )
+            from backend.services.papers.curation_jobs import codex_paper_job_service
 
             job_service = codex_paper_job_service
         self.db = db
@@ -139,7 +138,7 @@ class BenchmarkGapReviewService:
 
     def eligible_query(self, now: datetime | None = None):
         """Candidates the overseer may decide on, strongest evidence first."""
-        now = now or _now()
+        now = now or utc_now()
         candidate = BenchmarkCurationCandidate
         return (
             self.db.query(candidate)
@@ -217,7 +216,7 @@ class BenchmarkGapReviewService:
 
     def queue_approved_creations(self, now: datetime | None = None) -> list[str]:
         """Queue add-benchmark jobs for approved candidates within the daily cap."""
-        now = now or _now()
+        now = now or utc_now()
         used = self._jobs_created_since("add-benchmark", _utc_midnight(now))
         queued = []
         for candidate in self._approved_ready(now, DAILY_CREATION_CAP - used):
@@ -234,7 +233,7 @@ class BenchmarkGapReviewService:
 
     def reconcile(self, *, dispatch: bool = True, dry_run: bool = False) -> dict:
         """Daily CRON entrypoint: drain approved work, then start one review."""
-        now = _now()
+        now = utc_now()
         eligible = self.eligible_query(now).count()
         review_due = (
             eligible > 0
@@ -270,7 +269,7 @@ class BenchmarkGapReviewService:
         return result
 
     def status(self) -> dict:
-        now = _now()
+        now = utc_now()
         counts = dict(
             self.db.query(
                 BenchmarkCurationCandidate.status,
@@ -514,7 +513,7 @@ class BenchmarkGapReviewService:
 
     def review_context(self, row: PaperCurationJob) -> dict:
         """Serve the job's frozen batch, recording it on first read."""
-        now = _now()
+        now = utc_now()
         if row.review_scope is None:
             self.db.refresh(row, with_for_update=True)
             if row.review_scope is None:
@@ -687,7 +686,7 @@ class BenchmarkGapReviewService:
         omitted). Every scoped candidate that is still eligible needs a
         decision; a scoped candidate that left eligibility meanwhile is skipped.
         """
-        now = _now()
+        now = utc_now()
         scope_ids = {
             uuid.UUID(value)
             for value in (scope if scope is not None else self._batch_ids(now))
@@ -738,7 +737,7 @@ class BenchmarkGapReviewService:
                 candidate.reviewed_paper_count = candidate.distinct_paper_count
             elif decision.decision == "defer":
                 candidate.status = "candidate"
-                candidate.deferred_until = now + timedelta(days=DEFER_DAYS)
+                candidate.deferred_until = _deferred_until(now, DEFER_DAYS)
             else:
                 if decision.merge_into_candidate_id in merge_sources:
                     raise ValueError(
@@ -864,7 +863,7 @@ class BenchmarkGapReviewService:
             raise ValueError(
                 f"Candidate {candidate.id} is {candidate.status}, not approved"
             )
-        now = _now()
+        now = utc_now()
         candidate.review_reason = mutation.reason
         candidate.reviewed_at = func.now()
         if mutation.decision == "reject":
@@ -872,7 +871,7 @@ class BenchmarkGapReviewService:
             candidate.reviewed_paper_count = candidate.distinct_paper_count
             return {"status": "rejected", "candidate_id": str(candidate.id)}
         if mutation.decision == "defer":
-            candidate.deferred_until = now + timedelta(days=DEFER_DAYS)
+            candidate.deferred_until = _deferred_until(now, DEFER_DAYS)
             return {"status": "deferred", "candidate_id": str(candidate.id)}
 
         self._check_evidence_fit(candidate, mutation)
@@ -1190,13 +1189,13 @@ class BenchmarkGapReviewService:
             .scalar()
             or 0
         )
-        now = _now()
+        now = utc_now()
         reason = f"Creation job {row.id} {row.status}: {row.error or 'no error'}"
         if failures >= MAX_CREATION_FAILURES:
             candidate.status = "candidate"
-            candidate.deferred_until = now + timedelta(days=DEFER_DAYS)
+            candidate.deferred_until = _deferred_until(now, DEFER_DAYS)
         else:
-            candidate.deferred_until = now + timedelta(days=FAILURE_RETRY_DAYS)
+            candidate.deferred_until = _deferred_until(now, FAILURE_RETRY_DAYS)
         candidate.review_reason = reason[:2_000]
 
     def rollback(self, candidate_id: uuid.UUID) -> dict:
@@ -1248,7 +1247,7 @@ class BenchmarkGapReviewService:
             raise ValueError("The dataset has since been linked to other tasks")
         for job in rechecks:
             job.status = "canceled"
-            job.finished_at = _now()
+            job.finished_at = utc_now()
         for evaluation in evaluations:
             self.db.delete(evaluation)
         for metric_id in created.get("task_dataset_metric_ids") or []:
@@ -1301,7 +1300,7 @@ class BenchmarkGapReviewService:
             if not task_in_use:
                 self.db.delete(self.db.get(Task, task_id))
                 removed["task_id"] = task_id
-        now = _now()
+        now = utc_now()
         candidate.status = "rejected"
         candidate.reviewed_paper_count = candidate.distinct_paper_count
         candidate.reviewed_at = now

@@ -4,16 +4,18 @@ from types import SimpleNamespace
 import pytest
 
 from backend.models.database import Paper, Task, TrendingModelCandidate
-from backend.services.autonomous_capabilities import AutonomousCapabilityDenied
-from backend.services.autonomous_operations_repository import (
+from backend.services.autonomous.capabilities import AutonomousCapabilityDenied
+from backend.services.autonomous.operations_repository import (
     Operator,
     RunContext,
 )
-from backend.services.codex_curation_callback_service import (
+from backend.services.curation.callback_service import (
     CodexCurationCallbackService,
 )
-from backend.services.curation_autonomy import curation_run_context
-from backend.services.pending_edit_mutations import PendingEditMutationService
+from backend.services.curation.autonomy import curation_run_context
+from backend.services.pending_edits import mutations
+from backend.services.pending_edits.errors import PendingEditError
+from backend.services.pending_edits.mutations import PendingEditMutationService
 
 
 class FakeDB:
@@ -158,3 +160,28 @@ def test_scheduled_resolver_uses_the_declared_curation_capability():
         SimpleNamespace(enrich=None, evaluations=[]),
         context=curation_context(),
     )
+
+
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"name": "University of California, Berkeley"},
+        {"name": "Berkeley AI", "hf_slug": "UCBerkeley"},
+    ],
+)
+def test_new_organization_rejects_a_merged_duplicate(monkeypatch, payload):
+    class NoHF:
+        def __init__(self, _db):
+            pass
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(mutations, "CurationOrganizationService", NoHF)
+    service = object.__new__(PendingEditMutationService)
+    service.db = None
+    service._hf_organization_profile = lambda _curation, _hf_slug: None
+    with pytest.raises(PendingEditError, match="/organizations/berkeley"):
+        service._new_organization(
+            None, payload, actor_hf_subject=None, actor_username=None
+        )

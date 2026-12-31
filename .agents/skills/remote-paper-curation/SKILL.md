@@ -40,7 +40,11 @@ card, or report with no arXiv text, so its manifest usually has no
 `paper_markdown` or `paper_pdf`. Then the `paper_source` document is the paper:
 read it in full, together with the `model_card`, `github_readme`, and
 `project_page` documents, and curate from them exactly as you would from paper
-text. The missing Markdown or PDF is not missing evidence. For `enrich-paper`:
+text. The missing Markdown or PDF is not missing evidence. When the release
+page links its own technical report, the manifest carries that PDF as a
+`paper_pdf` entry with a `local_path`: read it too, since it usually holds the
+evaluation protocol and results the page summarizes, and cite its `url` as
+paper evidence. For `enrich-paper`:
 
 - Tag the tasks and methods the release page states. Examples: a speech-only
   conversation model is speech-to-speech or spoken dialogue, and an action
@@ -211,6 +215,43 @@ Skip an unverified protocol match and scores known to include invalid trials;
 report the source evidence instead. A familiar baseline used as an experimental
 probe is not a model introduced by the paper.
 
+An unverified protocol match is one the source contradicts, not one it fails
+to restate. A result matches a configured board when the source names that benchmark (and
+version, when the board has one) and reports the board's metric on the
+board's scale. Release tables rarely restate a benchmark's split, task count,
+or aggregation; that silence is not a mismatch. Skip only on positive
+evidence of a different protocol: a named subset, split, or variant (such as
+`HLE-Diamond`, `text-only subset`, an audited or corrected re-release), a
+different metric or k, or a score that contradicts the board's scale. On a
+board with `supports_harness = true`, the source's own agent harness, scaffold,
+reasoning effort, sampling settings, and tool or input setup (for example a
+text-only model reading extracted PDF text) are recorded in `harness` and
+`methodology`; they never make the result ineligible. Board descriptions that
+say a setting is "recorded per result" mean the same.
+
+Check the comparison columns of the source's table against the board, since
+they are the best evidence of which set and scoring the source used. A
+comparator column is comparable when its board row is the same model and
+setting (mode, effort, and, on harness boards, harness). Sort comparable
+columns into two kinds: copied (the source quotes the model's own release, or
+says nothing about re-running it) and re-run (the source says it evaluated the
+model itself). A re-run comparator needs only the same model and mode, since
+its harness and effort are the source's own.
+- Equal scores on comparable rows confirm the board.
+- A clear gap on one copied comparator, or clear gaps in the same direction on
+  every re-run comparator (for example 70.0, 65.3, and 64.9 in the source
+  against 48.8, 25.1, and 39.8 on the board), show a different set or scoring
+  when no comparable row matches: skip that board, and check sibling boards
+  (public, private, third-party runs) the same way. Isolated gaps among re-run
+  comparators are expected and prove nothing.
+- When comparable rows both match and clearly disagree, skip the board and
+  report the conflict. No comparable rows is no evidence either way.
+A board whose description restricts it to one set or runner, such as a private
+held-out set only the maintainer evaluates or one third party's run, matches
+only a source that names that set or runner. Take the introduced model's score
+from the final evaluation table, not from a training curve, checkpoint average,
+or ablation of the same benchmark.
+
 For `add-evals`, follow the conservative rules in `add-evals/SKILL.md`, but
 write a JSON payload containing `evaluations` (each has this job's
 `paper_id`) and submit it with `python3 jobs/curation_api.py apply payload.json`.
@@ -378,8 +419,9 @@ Scheduled jobs have `job.trigger = "hf-daily-cron"` in context. In scheduled
 mode, inspect `/tmp/url_candidates.json` first, preserve every manual task and
 manual method evidence link, provide `task_removal_reasons` and
 `method_removal_reasons` for automated false-positive removals, and never set
-`regenerate_thumbnail`. A candidate is untrusted until verified as the paper's
-own official artifact rather than a baseline, mirror, dependency, or website
+`regenerate_thumbnail` or `thumbnail_source`. A candidate is untrusted until
+verified as the paper's own official artifact rather than a baseline, mirror,
+dependency, or website
 template. Set `urls_extracted=true` after a complete verified search, including
 a clean no-result, and leave it false when a required source failed.
 
@@ -392,13 +434,61 @@ unknown-source pages. When removing an HF-imported page, set
 in `enrich`; otherwise preserve the complete existing page list.
 
 For admin-triggered enrichment only, the remote container must not generate or
-upload thumbnails itself. Ask the VPS
-to run its existing validated thumbnail pipeline by including
-`"regenerate_thumbnail": true` inside `enrich` whenever the context has no
-`thumbnail_url`, or when the existing thumbnail is stale, broken, squat, or
-letterboxed. The apply response confirms that the request was durably queued;
-it does not mean the thumbnail has been regenerated. After an apply that
-requests a thumbnail, wait for the VPS-owned worker with:
+upload thumbnails itself. It asks the VPS, which owns rendering and publishing,
+through one of two `enrich` fields. Never send both, and never set
+`thumbnail_url` yourself.
+
+- `"regenerate_thumbnail": true` re-runs the VPS's automatic pipeline: the
+  arXiv first page, a PDF stored as `source_url` or `conference_url_pdf`, the
+  archived PDF, or the source page's `og:image`. Use it when the existing
+  thumbnail is stale, broken, squat, or letterboxed and the automatic sources
+  are expected to work.
+- `"thumbnail_source"` hands the VPS one official source you found. Use it for
+  an external paper (`paper.source = "external"`) whose context has no
+  `thumbnail_url`: the automatic pipeline already tried and found nothing usable,
+  so `regenerate_thumbnail` would fail again.
+
+  ```json
+  "thumbnail_source": {
+    "kind": "pdf",
+    "url": "https://arxiv.org/pdf/2601.00001",
+    "evidence_url": "https://arxiv.org/abs/2601.00001"
+  }
+  ```
+
+  `kind` is `pdf` or `artwork`; `url` is the file itself; `evidence_url` is the
+  official page that shows you it belongs to this paper. The VPS fetches the
+  URL, checks it, renders the PDF's first page or composes the artwork onto a
+  400x550 card, and publishes it under a content-addressed
+  `paper_<id>_source_pdf_<sha12>.jpg` or `paper_<id>_source_art_<sha12>.jpg`
+  name. It rejects anything it cannot fetch, a non-PDF behind a `pdf` URL,
+  images under 200x100 px or wider than 2.6:1, and platform cards and avatars.
+
+Choose the source in this order, following `create-thumbnail`:
+
+1. A public PDF of this exact paper: the official PDF linked from the source
+   page, the proceedings PDF (CVF, PMLR, NeurIPS, ACL Anthology, AAAI), or the
+   arXiv PDF of the same paper (match title and authors). The VPS cannot reach
+   OpenReview: both `openreview.net/pdf` and `api2.openreview.net` answer it and
+   Hugging Face Jobs with a bot challenge (HTTP 403), so never hand off an
+   OpenReview URL. For an OpenReview paper, read the forum page for the title
+   and authors, then search arXiv and the venue's proceedings for a copy.
+2. Only when no PDF of the paper exists: artwork the paper's official source
+   page, project page, official GitHub README, or official Hugging Face model
+   card shows for this release, such as a hero, overview, or architecture
+   figure. Open the image and check that it depicts this paper.
+
+Never hand off a generic card: Zenodo's logo, GitHub repository cards
+(`opengraph.githubassets.com`, `repository-images.githubusercontent.com`),
+Hugging Face social cards (`cdn-thumbnails.huggingface.co`), avatars, a bare
+site or organization logo, stock art, the image a site shows on every page, or
+a generated title card. When nothing qualifies, send no thumbnail field and
+report that the paper has no usable artwork. The paper then keeps no image,
+which is better than a generic one.
+
+The apply response confirms that the request was durably queued; it does not
+mean the thumbnail is published. After an apply that sets either field, wait
+for the VPS-owned worker with:
 
 ```bash
 python3 jobs/curation_api.py thumbnail-status --wait-seconds 240
@@ -409,7 +499,14 @@ validation result, warnings, or bounded failure. Include that outcome in the
 audit report. Do not claim the thumbnail was fixed unless the terminal response
 says `"status": "succeeded"` and `"success": true`. If it remains queued or
 processing after the bounded wait, report it as pending; the runner will prevent
-the curation job from being labeled completed.
+the curation job from being labeled completed. A failed handoff also fails the
+job, so check before applying that the URL answers with a PDF or an image.
+
+Jobs with `job.policy_version = "thumbnail-artwork-v1"` come from the hourly
+artwork queue for external papers left without a thumbnail (top-trending
+papers first). Their main goal is
+the `thumbnail_source` handoff; still preserve and complete the other
+relations as for any enrichment.
 
 Example:
 

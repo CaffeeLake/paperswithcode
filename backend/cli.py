@@ -9,6 +9,7 @@ import subprocess
 import sys
 import uuid
 from collections.abc import Sequence
+from dataclasses import asdict
 from datetime import datetime, timezone
 from decimal import Decimal
 from hashlib import sha256
@@ -27,23 +28,31 @@ from backend.cli_papers import (
     register_search_command,
 )
 from backend.cli_submissions import register_submission_commands
+from backend.config import get_settings
 from backend.database.connection import db_manager
-from backend.services.autonomous_capabilities import CAPABILITY_MANIFESTS
-from backend.services.autonomous_codex_runner import (
+from backend.services.autonomous.capabilities import CAPABILITY_MANIFESTS
+from backend.services.autonomous.codex_runner import (
     CodexRequest,
     codex_result_schema,
     run_codex,
 )
-from backend.services.autonomous_operations_repository import Operator, RunContext
-from backend.services.cron_health import build_cron_dashboard
-from backend.services.cron_registry import get_cron_job, list_cron_jobs
-from backend.services.cron_token_probe import TOKEN_PROBES, probe_cron_token
-from backend.services.embedding_contracts import EmbeddingRunManifest
+from backend.services.autonomous.operations_repository import Operator, RunContext
+from backend.services.cron.health import build_cron_dashboard
+from backend.services.cron.registry import get_cron_job, list_cron_jobs
+from backend.services.cron.token_probe import TOKEN_PROBES, probe_cron_token
+from backend.services.embedding_contracts import (
+    INPUT_FORMAT_VERSION,
+    QUERY_INSTRUCTION_VERSION,
+    EmbeddingRunManifest,
+)
 from backend.services.entity_image_service import add_entity_image
-from backend.services.github_issue_body_service import generate_github_issue_draft
-from backend.services.github_issue_publish_service import publish_github_issue
+from backend.services.incremental_paper_embeddings import refresh_active_embeddings
+from backend.services.github_issues.issue_body_service import (
+    generate_github_issue_draft,
+)
+from backend.services.github_issues.issue_publish_service import publish_github_issue
 from backend.services.method_admin_service import add_or_update_method
-from backend.services.paper_embedding_pipeline import (
+from backend.services.papers.embedding_pipeline import (
     activate_generation,
     build_generation_index,
     bucket_retention_plan,
@@ -53,12 +62,12 @@ from backend.services.paper_embedding_pipeline import (
     import_embeddings,
     mark_generation_ready,
 )
-from backend.services.paper_lineage_service import (
+from backend.services.papers.lineage import (
     add_lineage_chain,
     get_paper_lineage,
     remove_lineage_edge,
 )
-from backend.services.paper_thumbnail_service import regenerate_paper_thumbnail
+from backend.services.paper_thumbnails.regeneration import regenerate_paper_thumbnail
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -310,6 +319,8 @@ def build_parser() -> argparse.ArgumentParser:
     export.add_argument("--generation-id", type=int)
     export.add_argument("--shard-rows", type=int, default=5000)
     export.add_argument("--max-rows", type=int)
+    export.add_argument("--input-format", default=INPUT_FORMAT_VERSION)
+    export.add_argument("--query-instruction", default=QUERY_INSTRUCTION_VERSION)
     export.set_defaults(handler=export_embeddings)
 
     run = embedding_commands.add_parser(
@@ -339,9 +350,25 @@ def build_parser() -> argparse.ArgumentParser:
     endpoint.add_argument("--revision", required=True)
     endpoint.add_argument("--accelerator", default="gpu")
     endpoint.add_argument("--scale-to-zero-timeout", type=int, default=15)
+    endpoint.add_argument("--tei-image")
+    endpoint.add_argument("--tei-pooling")
+    endpoint.add_argument("--instance-type", default="nvidia-l4")
+    endpoint.add_argument("--instance-size", default="x1")
+    endpoint.add_argument("--vendor", default="aws")
+    endpoint.add_argument("--region", default="us-east-1")
     endpoint.add_argument("--execute", action="store_true")
     endpoint.add_argument("--confirm", choices=["DEPLOY_HF_ENDPOINT"])
     endpoint.set_defaults(handler=plan_query_endpoint)
+
+    refresh = embedding_commands.add_parser(
+        "refresh",
+        help="Embed missing or changed papers into a ready or active generation",
+    )
+    refresh.add_argument("--generation-id", type=int, required=True)
+    refresh.add_argument("--endpoint-url", required=True)
+    refresh.add_argument("--limit", type=int, default=500)
+    refresh.add_argument("--batch-size", type=int, default=16)
+    refresh.set_defaults(handler=refresh_embedding_generation)
 
     load = embedding_commands.add_parser(
         "import", help="Validate and import output shards"
@@ -402,6 +429,8 @@ def export_embeddings(args: argparse.Namespace) -> int:
             shard_rows=args.shard_rows,
             generation_id=args.generation_id,
             max_rows=args.max_rows,
+            input_format_version=args.input_format,
+            query_instruction_version=args.query_instruction,
         )
         db.rollback()
         db.execute(
@@ -475,24 +504,76 @@ def run_embedding_job(args: argparse.Namespace) -> int:
     return subprocess.run(command, check=False).returncode
 
 
-def plan_query_endpoint(args: argparse.Namespace) -> int:
-    """Deploy from the embedding catalog, then pin revision and scaling."""
-    deploy_command = [
+def _tei_deploy_command(args: argparse.Namespace) -> list[str]:
+    container_args = "--auto-truncate"
+    if args.tei_pooling:
+        container_args += f" --pooling {args.tei_pooling}"
+    return [
         "hf",
         "endpoints",
-        "catalog",
         "deploy",
+        args.name,
         "--repo",
         args.model,
-        "--name",
-        args.name,
-        "--accelerator",
-        args.accelerator,
+        "--revision",
+        args.revision,
         "--namespace",
         args.namespace,
+        "--task",
+        "feature-extraction",
+        "--framework",
+        "custom",
+        "--engine",
+        "tei",
+        "--custom-image",
+        args.tei_image,
+        "--health-route",
+        "/health",
+        "--container-args",
+        container_args,
+        "--env",
+        "MAX_BATCH_TOKENS=16384",
+        "--env",
+        "MAX_CONCURRENT_REQUESTS=512",
+        "--accelerator",
+        args.accelerator,
+        "--instance-type",
+        args.instance_type,
+        "--instance-size",
+        args.instance_size,
+        "--vendor",
+        args.vendor,
+        "--region",
+        args.region,
+        "--type",
+        "authenticated",
         "--format",
         "json",
     ]
+
+
+def plan_query_endpoint(args: argparse.Namespace) -> int:
+    """Deploy TEI from the embedding catalog or a pinned image, then pin revision and scaling."""
+    deploy_command = (
+        _tei_deploy_command(args)
+        if args.tei_image
+        else [
+            "hf",
+            "endpoints",
+            "catalog",
+            "deploy",
+            "--repo",
+            args.model,
+            "--name",
+            args.name,
+            "--accelerator",
+            args.accelerator,
+            "--namespace",
+            args.namespace,
+            "--format",
+            "json",
+        ]
+    )
     pin_command = [
         "hf",
         "endpoints",
@@ -563,6 +644,23 @@ def import_embedding_generation(args: argparse.Namespace) -> int:
         with db_manager.session_local() as db:
             mark_generation_ready(db, generation_id)
     print(json.dumps({"generation_id": generation_id, **result}, indent=2))
+    return 0
+
+
+def refresh_embedding_generation(args: argparse.Namespace) -> int:
+    settings = get_settings()
+    if not settings.hf_token:
+        raise RuntimeError("PWC_HF_TOKEN is required")
+    with db_manager.session_local() as db:
+        result = refresh_active_embeddings(
+            db,
+            endpoint_url=args.endpoint_url,
+            token=settings.hf_token,
+            limit=args.limit,
+            batch_size=args.batch_size,
+            generation_id=args.generation_id,
+        )
+    print(json.dumps(asdict(result), indent=2))
     return 0
 
 

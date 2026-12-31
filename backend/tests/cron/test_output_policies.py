@@ -3,8 +3,10 @@
 from dataclasses import replace
 from datetime import datetime, timezone
 
-from backend.services.cron_health import WORK_METRICS_PROVIDERS, evaluate_job_health
-from backend.services.cron_registry import get_cron_job, list_cron_jobs
+import pytest
+
+from backend.services.cron.health import WORK_METRICS_PROVIDERS, evaluate_job_health
+from backend.services.cron.registry import get_cron_job, list_cron_jobs
 
 
 def _job_with_alias(job_id: str):
@@ -57,13 +59,46 @@ def test_hot_github_policy_owns_rate_limit_reserve_rule():
             "one_snapshot_over_30m": 0,
         },
         lock_state={"exists": False, "held": False, "stale": False},
-        workflow_status={"available": False},
         process_running=False,
         now=now,
     )
 
     assert result["output_health"]["status"] == "broken"
     assert "reserve violated" in result["output_health"]["reason"]
+
+
+@pytest.mark.parametrize(
+    ("is_running", "oldest_wait", "expected"),
+    [(True, 31, "running"), (True, 46, "broken"), (False, 31, "broken")],
+)
+def test_hot_github_policy_allows_queue_wait_while_a_run_drains_it(
+    is_running, oldest_wait, expected
+):
+    job = _job_with_alias("update_hot_github_trending")
+    now = datetime(2026, 12, 29, 7, 3, tzinfo=timezone.utc)
+
+    result = evaluate_job_health(
+        job,
+        {
+            "status": "success",
+            "last_run": now,
+            "is_running": is_running,
+            "work_metrics": {},
+        },
+        db_metrics={
+            "last_write": now,
+            "recent_writes": 1,
+            "hot_repository_count": 876,
+            "oldest_eligible_wait_minutes": oldest_wait,
+            "stale_paper_scores": 0,
+            "one_snapshot_over_30m": 0,
+        },
+        lock_state={"exists": False, "held": False, "stale": False},
+        process_running=is_running,
+        now=now,
+    )
+
+    assert result["output_health"]["status"] == expected
 
 
 def test_github_stars_policy_owns_failed_queue_rule():
@@ -86,7 +121,6 @@ def test_github_stars_policy_owns_failed_queue_rule():
         },
         db_metrics={"last_write": now, "recent_writes": 1},
         lock_state={"exists": False, "held": False, "stale": False},
-        workflow_status={"available": False},
         process_running=False,
         now=now,
     )
@@ -116,7 +150,6 @@ def test_hot_github_policy_accepts_empty_population_without_fresh_writes():
             "one_snapshot_over_30m": 0,
         },
         lock_state={"exists": False, "held": False, "stale": False},
-        workflow_status={"available": False},
         process_running=False,
         now=now,
     )
@@ -179,7 +212,6 @@ def test_paper_trending_policy_owns_dependency_health_rule():
         },
         dependency_status="broken",
         lock_state={"exists": False, "held": False, "stale": False},
-        workflow_status={"available": False},
         process_running=False,
         now=now,
     )
@@ -202,13 +234,43 @@ def test_generic_policy_does_not_apply_paper_trending_dependency_rule():
         db_metrics={"last_write": now, "recent_writes": 10},
         dependency_status="broken",
         lock_state={"exists": False, "held": False, "stale": False},
-        workflow_status={"available": False},
         process_running=False,
         now=now,
     )
 
     assert result["output_health"]["status"] == "healthy"
     assert "calculate_trending_scores" not in result["output_health"]["reason"]
+
+
+def test_conference_deadlines_degrade_after_failed_sweep():
+    job = _job_with_alias("refresh_conference_deadlines")
+    now = datetime(2026, 12, 15, 7, tzinfo=timezone.utc)
+    for failed, expected in [(1, "degraded"), (0, "healthy")]:
+        result = evaluate_job_health(
+            job,
+            {"status": "success", "last_run": now, "is_running": False},
+            db_metrics={
+                "last_write": now,
+                "recent_writes": 1,
+                "failed_since_applied": failed,
+                "top_tier_series": 12,
+                "top_tier_without_upcoming": 1,
+                "top_tier_overdue": 1,
+            },
+            lock_state={"exists": False, "held": False, "stale": False},
+            process_running=False,
+            now=now,
+        )
+        assert result["output_health"]["status"] == expected
+        assert ("1 sweep(s) failed" in result["output_health"]["reason"]) == bool(
+            failed
+        )
+
+
+def test_conference_deadline_freshness_counts_failed_sweeps():
+    query = get_cron_job("refresh_conference_deadlines").db_freshness_query
+
+    assert "AS failed_since_applied" in query
 
 
 def test_artificial_analysis_detects_partial_staleness_and_missing_lane():
@@ -230,7 +292,6 @@ def test_artificial_analysis_detects_partial_staleness_and_missing_lane():
                 "missing_fresh_datasets": missing,
             },
             lock_state={"exists": False, "held": False, "stale": False},
-            workflow_status={"available": False},
             process_running=False,
             now=now,
         )

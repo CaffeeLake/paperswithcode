@@ -3,6 +3,7 @@
  * browser back button works as expected.
  */
 
+import { taskPath } from "@/lib/routes";
 import React from "react";
 import {
   BrowserRouter,
@@ -19,6 +20,7 @@ import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
 
 import AppErrorBoundary from "@/components/AppErrorBoundary";
 import Header from "@/components/Header";
+import { TrendingPreview } from "@/components/home/TrendingPreview";
 import HfSignInButton from "@/components/HfSignInButton";
 import SiteFooter from "@/components/SiteFooter";
 import { Toaster } from "@/components/ui/toaster";
@@ -31,6 +33,8 @@ import {
   shouldUseHashRouter,
 } from "@/lib/apiUrl";
 import { researchQueries } from "@/lib/api/queries";
+import { trendingFeed } from "@/lib/api/trendingFeed";
+import { readHomepagePaperDateRange } from "@/lib/paperDateRange";
 import { AuthProvider, useAuth } from "@/lib/authContext";
 
 // HF Static Spaces (a) boot the iframe at `/index.html` and (b) return a
@@ -121,8 +125,12 @@ const queryClient = new QueryClient({
   },
 });
 
-// The homepage's most followed cards sit above the feed: fetch them while the route chunk loads.
+// Start the public feed and its cards while the homepage chunk loads.
 if (typeof window !== "undefined" && window.location.pathname === "/") {
+  if (!useHashRouter) {
+    const range = readHomepagePaperDateRange(new URLSearchParams(window.location.search));
+    void queryClient.prefetchInfiniteQuery(trendingFeed(range));
+  }
   void queryClient.prefetchQuery(researchQueries.featuredTopics());
   void queryClient.prefetchQuery(researchQueries.popularFollows());
 }
@@ -134,7 +142,7 @@ const LegacyPaperRedirect: React.FC = () => {
 
 const LegacyTaskRedirect: React.FC = () => {
   const { taskSlug } = useParams();
-  return <Navigate to={taskSlug ? `/tasks/${taskSlug}` : "/tasks"} replace />;
+  return <Navigate to={taskSlug ? taskPath(taskSlug) : "/tasks"} replace />;
 };
 
 // On the Hugging Face Space mirror (`VITE_DISABLE_AUTH=1`) the HF OAuth
@@ -252,7 +260,7 @@ const SiteLayout: React.FC<{ reader?: boolean }> = ({ reader = false }) => {
   const header = <Header onOpenSearch={() => setSearchOpen(true)} />;
   const page = (
     <AppErrorBoundary resetKey={pathname}>
-      <React.Suspense fallback={<RouteFallback />}>
+      <React.Suspense fallback={pathname === "/" ? <TrendingPreview /> : <RouteFallback />}>
         <Outlet />
       </React.Suspense>
     </AppErrorBoundary>

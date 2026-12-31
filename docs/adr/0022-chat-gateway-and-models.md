@@ -8,7 +8,7 @@ Decisions moved out of backend code comments. Each section names the code it gov
 
 The gateway meters OpenAI input as JSON bytes / 4, which can undercount real tokens. Turn admission therefore prices each metered token at up to four actual tokens at long-context rates (input and cache-write x8, output x1.5) so the reservation is a true upper bound.
 
-Code: `backend/services/chat_executor_turn_admission.py::maximum_provider_turn_microusd`
+Code: `backend/services/chat_executor/turn_admission.py::maximum_provider_turn_microusd`
 
 ## All historical routes keep a provider mapping
 
@@ -38,7 +38,7 @@ Code: `backend/services/chat_provider_gateway/lifecycle.py::ProviderCallLifecycl
 
 The minimum fundable OpenRouter call is priced at the normal MAX_OUTPUT_TOKENS ceiling plus request and input fees. When a user's remaining budget is smaller, the call is refused rather than silently lowering output or quality settings to fit.
 
-Code: `backend/services/openrouter_user_budget_service.py::minimum_fundable_call_microusd`
+Code: `backend/services/chat_spend/openrouter_user_budget.py::minimum_fundable_call_microusd`
 
 ## Chat gateway calls its environment's MCP release over loopback
 
@@ -50,7 +50,7 @@ Code: `backend/services/chat_pwc_mcp.py::ENDPOINTS`
 
 Concurrency, rate, daily and monthly admission checks for direct OpenAI run under a single pg_advisory_xact_lock keyed by environment, so gateway processes cannot race past a limit. Splitting the lock per limit would reintroduce check-then-act races.
 
-Code: `backend/services/chat_openai_budget_service.py::ChatOpenAIBudgetService._enforce_limits`
+Code: `backend/services/chat_spend/openai_budget.py::ChatOpenAIBudgetService._enforce_limits`
 
 ## Excalidraw App HTML is pinned to a reviewed digest
 
@@ -104,7 +104,7 @@ Code: `backend/services/chat_provider_gateway/lifecycle.py::ProviderCallLifecycl
 
 The OpenRouter abuse circuit checks global spend across all users. A transaction-scoped pg_advisory_xact_lock serializes that check with the reservation insert across users and workers, while each user's monthly usage row serializes that user's own reservations.
 
-Code: `backend/services/openrouter_user_budget_service.py::OpenRouterUserBudgetService._enforce_abuse_circuit`
+Code: `backend/services/chat_spend/openrouter_user_budget.py::OpenRouterUserBudgetService._enforce_abuse_circuit`
 
 ## Historical Luna ID in the alternative-model flag is ignored
 
@@ -160,7 +160,7 @@ Code: `backend/services/chat_hf_hub_service.py::_split_card`
 
 Each user's monthly usage row snapshots the budget limit when created. Changing the configured limit only affects newly created monthly buckets; existing months keep their limit, which is logged when it differs.
 
-Code: `backend/services/openrouter_user_budget_service.py::OpenRouterUserBudgetService.reserve_call`
+Code: `backend/services/chat_spend/openrouter_user_budget.py::OpenRouterUserBudgetService.reserve_call`
 
 ## WebFetch is removed; web search covers discovery
 
@@ -178,7 +178,7 @@ Code: `backend/chat_sandbox_worker/tool_policy.py::ToolBudget.authorize`
 
 MAX_BILLABLE_INPUT_TOKENS (1,050,000) and LONG_CONTEXT_INPUT_THRESHOLD (272,000) are taken from OpenAI's GPT-6 Luna model documentation (https://developers.openai.com/api/docs/models/gpt-6-luna) and must be updated from there when the model changes.
 
-Code: `backend/services/chat_openai_budget_service.py::MAX_BILLABLE_INPUT_TOKENS`
+Code: `backend/services/chat_spend/openai_budget.py::MAX_BILLABLE_INPUT_TOKENS`
 
 ## OpenRouter receives only an opaque owner identifier
 
@@ -191,12 +191,6 @@ Code: `backend/services/chat_provider_gateway/anthropic_messages.py::AnthropicMe
 Sponsored routes are billed to the organization at the gateway. For hf_org_funded routes the user's Hugging Face credential is not placed in the turn capability, so it cannot be used or billed.
 
 Code: `backend/services/chat_turn_runner.py::create_chat_turn_runner`
-
-## Overflowing entries are pushed back to the queue front
-
-queue.Queue has no push-front, so an entry that would overflow the current POST is reinserted at the front of the underlying deque under the queue mutex. get() does not touch unfinished_tasks, so no adjustment is made; the batch that later carries the entry calls task_done for it.
-
-Code: `backend/services/chat_trackio_service.py::TrackioClient._requeue_front`
 
 ## Paper loads coalesce per route and PDF-fallback mode
 
@@ -247,18 +241,6 @@ Code: `backend/services/runtime_policies/chat_provider.py::_validate_chat_openro
 A ProviderError whose `error` is None records its code but relays the upstream response unchanged; a non-None error replaces the response with the gateway's own HTTP error.
 
 Code: `backend/services/chat_provider_gateway/lifecycle.py::ProviderError`
-
-## Queue-full drop logs are rate-limited but keep the alert prefix
-
-Trackio queue-full drops come in bursts, so only the first per interval is logged, with the count of suppressed drops. The log line must keep the 'chat Trackio trace dropped' prefix that the operational alert monitor matches, and it includes only the hashed trace ID, never chat content. The method must be called with the service lock held.
-
-Code: `backend/services/chat_trackio_service.py::TrackioClient._drop_queue_full`
-
-## Raw tracing sees events before trust checks and sanitization
-
-Every turn event is recorded to raw tracing before artifact-receipt trust checks and public sanitization run. _project_event is the single public display and persistence boundary, so sanitization must happen there and not before tracing, otherwise diagnostics lose the raw event.
-
-Code: `backend/services/chat_stream_service.py::ChatStreamOrchestrator._project_event`, `backend/services/chat_stream_service.py::ChatStreamOrchestrator._consume`
 
 ## Reader paper cursor falls through to untagged Markdown
 
@@ -326,7 +308,7 @@ The free DeepSeek V4.1 Flash route for signed-in users is billed to the Hugging 
 
 The free DeepSeek route is bounded by the Hugging Face organization's Inference Providers spending limit, so sponsored and user-billed HF routes reserve nothing from the application spend cap at turn admission.
 
-Code: `backend/chat_configuration/settings.py::ChatModelSettings`, `backend/services/chat_executor_turn_admission.py::maximum_provider_turn_microusd`
+Code: `backend/chat_configuration/settings.py::ChatModelSettings`, `backend/services/chat_executor/turn_admission.py::maximum_provider_turn_microusd`
 
 ## Luna failover replays once on the sponsored route and reports only Luna's errors
 
@@ -350,7 +332,7 @@ Code: `backend/chat_configuration/registry.py::chat_model_records`
 
 Recovery of dispatched OpenAI calls with unknown cost only considers turns that reached a terminal state more than one minute ago, so in-flight provider settlement can finish first and is not overwritten.
 
-Code: `backend/services/chat_openai_budget_service.py::ChatOpenAIBudgetService.mark_stale_dispatched_unknown`
+Code: `backend/services/chat_spend/openai_budget.py::ChatOpenAIBudgetService.mark_stale_dispatched_unknown`
 
 ## Starlette's disconnect probe swallows a cancellation
 
@@ -374,7 +356,7 @@ Code: `backend/scripts/run_chat_synthetic_probe.py::main`
 
 In-flight title reservations may settle below their conservative bounds. The title budget circuit becomes sticky-tripped only when spend has reached the cap or no reservations are outstanding; otherwise a cap-exceeding request is rejected without tripping.
 
-Code: `backend/services/chat_title_budget_service.py::ChatTitleBudgetService.reserve_call`
+Code: `backend/services/chat_spend/title_budget.py::ChatTitleBudgetService.reserve_call`
 
 ## Tool starts without an intervening result share a round
 
@@ -382,35 +364,17 @@ Pre-tool hooks fire before the streamed assistant-message boundary that register
 
 Code: `backend/services/chat_agent_service.py::SearchCallLimiter.register_call`
 
-## Trace export failures warn instead of paging
+## Chat does not export traces
 
-Langfuse/Trackio export failures lose observability, not chat turns. They raise warnings rather than pages and never force the paid synthetic probe.
+Chat emits no traces or feedback scores to any external store. PostgreSQL (chat messages, Pi transcript entries, turn latency, provider calls, turn jobs, and feedback) is the record. The Langfuse client remains only to read historical traces for aggregate probes and audited incident access, so `PWC_CHAT_LANGFUSE_ENABLED` now gates reads only. `chat_messages.langfuse_trace_id`, `chat_feedback.trace_id`, and `chat_feedback.exported_to` stay as historical columns and are no longer written.
 
-Code: `backend/services/chat_operational_alert_service.py::TELEMETRY_ALERT_NAMES`
+Code: `backend/services/chat_tracing_service.py::configured_chat_client`
 
-## Trackio export errors log only the exception class
+## Retired export alerts are dropped from monitor state
 
-Export payloads contain chat traces and the request carries the HF token. Errors are logged only by exception class or HTTP status, never with payloads, response bodies or exception messages that could include them.
+The alert monitor rejects unknown runtime alert names in its persisted state. Alerts for the retired trace exporters (Trackio and Langfuse emission) can still be active in that state when the release that removed them deploys, so loading drops exactly those retired names instead of failing the monitor.
 
-Code: `backend/services/chat_trackio_service.py::TrackioClient._send`
-
-## Trackio export never follows redirects
-
-Trackio export requests carry the HF token as a bearer credential, so the client disables redirect following to keep credentials on the configured Space URL.
-
-Code: `backend/services/chat_trackio_service.py::TrackioClient._send`
-
-## Trackio exporter thread never dies on errors
-
-The Trackio exporter runs on a background thread. Any unexpected exception is logged and the batch counted as failed, so telemetry failures never stop the exporter or affect chat.
-
-Code: `backend/services/chat_trackio_service.py::TrackioClient._work`
-
-## Trackio trace IDs match the Langfuse scheme
-
-Trackio trace IDs use the same deterministic derivation as Langfuse (first 32 hex chars of SHA-256 of the seed), and the value is stored in a persisted database column. Changing the derivation breaks correlation between stored rows and traces.
-
-Code: `backend/services/chat_trackio_service.py::TrackioClient.create_trace_id`
+Code: `backend/scripts/monitor_chat_operational_alerts.py::RETIRED_RUNTIME_ALERT_NAMES`
 
 ## Turn ledger follows raised spend caps only
 
@@ -422,4 +386,4 @@ Code: `backend/services/chat_turn_admission.py::ChatTurnAdmissionService.initial
 
 Files attached by OpenAI file_id are not in the request body, so request_bytes cannot bound them. OpenAIRequestBounds carries an upload-time token estimate (file_input_tokens) that budget checks add to the byte-based estimate.
 
-Code: `backend/services/chat_openai_budget_service.py::OpenAIRequestBounds`
+Code: `backend/services/chat_spend/openai_budget.py::OpenAIRequestBounds`

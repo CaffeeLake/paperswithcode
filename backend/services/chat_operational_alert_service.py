@@ -13,10 +13,10 @@ from sqlalchemy.orm import Session
 
 from backend.config import Settings
 from backend.models.database import ChatExecutorTransportAlert, ChatMessageRecord
-from backend.services.autonomous_operations_repository import (
+from backend.services.autonomous.operations_repository import (
     AutonomousOperationsRepository,
 )
-from backend.services.autonomous_cron_probe import FindingState, HealthFinding
+from backend.services.autonomous.cron_probe import FindingState, HealthFinding
 
 PROVIDER_ERROR_CODES = frozenset(
     {
@@ -40,19 +40,7 @@ RUNTIME_FAILURE_PATTERNS = {
     "latency_finalize_failure": "chat latency finalize failed",
     "latency_phase_failure": "chat latency phase failed",
     "stale_turn_reconciliation": "chat stale turns reconciled",
-    "langfuse_initialization_failure": "chat Langfuse trace initialization failed",
-    "langfuse_finalization_failure": "chat Langfuse trace finalization failed",
-    "langfuse_client_failure": "chat Langfuse client initialization failed",
-    "trackio_initialization_failure": "chat Trackio trace initialization failed",
-    "trackio_finalization_failure": "chat Trackio trace finalization failed",
-    "trackio_client_failure": "chat Trackio client initialization failed",
-    "trackio_export_failure": "chat Trackio export failed",
-    "trackio_trace_dropped": "chat Trackio trace dropped",
-    "trackio_export_rejected": "chat Trackio export rejected",
     "excalidraw_mcp_unready": "chat Excalidraw MCP registration failed",
-    "durable_lifecycle_telemetry_failure": (
-        "chat durable lifecycle Langfuse emission failed"
-    ),
     "event_journal_bound": (
         "chat durable lifecycle event=typed_failure code=event_journal_exhausted"
     ),
@@ -75,24 +63,7 @@ RUNTIME_FAILURE_PATTERNS = {
     "paper_curation_dispatch_recovery": "paper curation dispatch resumed",
 }
 RUNTIME_ALERT_NAMES = frozenset({*RUNTIME_FAILURE_PATTERNS, "session_store_forbidden"})
-TELEMETRY_ALERT_NAMES = frozenset(
-    {
-        "langfuse_initialization_failure",
-        "langfuse_finalization_failure",
-        "langfuse_client_failure",
-        "trackio_initialization_failure",
-        "trackio_finalization_failure",
-        "trackio_client_failure",
-        "trackio_export_failure",
-        "trackio_trace_dropped",
-        "trackio_export_rejected",
-        "durable_lifecycle_telemetry_failure",
-    }
-)
-RUNTIME_ALERT_COOLDOWN = {
-    "critical": timedelta(hours=1),
-    "warning": timedelta(hours=6),
-}
+RUNTIME_ALERT_COOLDOWN = timedelta(hours=1)
 RUNTIME_RECOVERY_QUIET = timedelta(minutes=30)
 LIFECYCLE_PATTERN = re.compile(
     r"chat durable lifecycle event=(?P<event>[a-z_]+) "
@@ -320,28 +291,23 @@ def runtime_failure_counts(messages: list[str]) -> dict[str, int]:
     return {name: count for name, count in counts.items() if count}
 
 
-def runtime_alert_severity(name: str) -> str:
-    return "warning" if name in TELEMETRY_ALERT_NAMES else "critical"
-
-
 def runtime_alert_decisions(
     active: dict[str, dict[str, Any]], failures: dict[str, int], now: datetime
-) -> tuple[dict[str, dict[str, int]], list[str]]:
+) -> tuple[dict[str, int], list[str]]:
     """Throttle recurring runtime classifications, updating ``active`` in place.
 
     ``active`` maps a classification to ISO ``last_seen``/``last_alerted``
     timestamps, the ``suppressed`` count since its last alert, and whether it
-    ``repeated`` after entry. Returns the counts to alert on, by severity, and
+    ``repeated`` after entry. Returns the counts to alert on and
     the classifications that recovered. A one-off line alerts once and expires
     silently; only a repeating classification earns a recovery notice.
     """
 
-    alerts: dict[str, dict[str, int]] = {"critical": {}, "warning": {}}
+    alerts: dict[str, int] = {}
     for name, count in sorted(failures.items()):
-        severity = runtime_alert_severity(name)
         entry = active.get(name)
         if entry is None:
-            alerts[severity][name] = count
+            alerts[name] = count
             active[name] = {
                 "last_seen": now.isoformat(),
                 "last_alerted": now.isoformat(),
@@ -352,8 +318,8 @@ def runtime_alert_decisions(
         entry["last_seen"] = now.isoformat()
         entry["repeated"] = True
         last_alerted = datetime.fromisoformat(entry["last_alerted"])
-        if now - last_alerted >= RUNTIME_ALERT_COOLDOWN[severity]:
-            alerts[severity][name] = entry["suppressed"] + count
+        if now - last_alerted >= RUNTIME_ALERT_COOLDOWN:
+            alerts[name] = entry["suppressed"] + count
             entry["last_alerted"] = now.isoformat()
             entry["suppressed"] = 0
         else:

@@ -93,7 +93,6 @@ APP_ONLY_SECRET_KEYS = frozenset(
         "PWC_CHAT_SCOPE_GUARDRAIL_HF_TOKEN",
         "PWC_CHAT_SCOPE_GUARDRAIL_OPENAI_API_KEY",
         "PWC_CHAT_TITLE_HF_TOKEN",
-        "PWC_CHAT_TRACKIO_HF_TOKEN",
         "PWC_CHAT_WEB_SEARCH_EXA_API_KEY",
         "PWC_CHAT_SANDBOX_BUDGET_ATTESTATION",
         "MODAL_TOKEN_ID",
@@ -733,16 +732,6 @@ COMMANDS: dict[str, Job] = {
             "scan lab news feeds, unmapped Artificial Analysis models, and web "
             "news for releases without a paper row; upsert one signal per "
             "release and queue at most 6 scoped resolution jobs per UTC day"
-        ),
-    ),
-    "discover_x_threads": job(
-        "-m",
-        "backend.scripts.discover_x_threads",
-        timeout="30m",
-        idempotency=(
-            "search X once per bounded candidate paper; link author posts only "
-            "when PWC_X_THREAD_DISCOVERY_APPLY=true, through the audited x_threads "
-            "section"
         ),
     ),
     "refresh_x_post_likes": job(

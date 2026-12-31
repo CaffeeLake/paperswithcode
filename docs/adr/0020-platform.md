@@ -4,6 +4,12 @@ Status: accepted
 
 Decisions moved out of backend code comments. Each section names the code it governs; update or remove a section when that code changes.
 
+## Catalog images queue on their own admission slots
+
+Catalog reads shed with 503 once a worker runs eight, keeping DB pool connections free for chat. Logo, task, method, conference and author images also read the database, but a shed image is a broken picture the browser does not retry, and the organizations page requests about a hundred logos at once: on 2026-12-13 those logos caused 749 of the day's 503s and filled the slots other visitors' page loads needed. Images therefore wait for one of two per-worker image slots instead of taking catalog slots, and give up with 503 only after ten seconds. Eight catalog plus two image requests still leave five of production's fifteen pool connections per worker for chat; `admission_limits` scales both limits to other pool sizes in the same proportion, so staging's seven connections per worker get three catalog and one image slot.
+
+Code: `backend/services/catalog_admission.py::CatalogAdmissionMiddleware`, `backend/services/catalog_admission.py::is_catalog_image`
+
 ## Application connections disable PostgreSQL JIT
 
 PostgreSQL JIT-compiles any plan whose estimated cost passes jit_above_cost. Catalog queries finish in tens of milliseconds, but JIT compilation added roughly 0.5 s to each affected request. Application connections therefore set `jit=off` in their connection options.
@@ -110,4 +116,10 @@ Source repair is further limited to `_SAFE_SOURCE_REPAIRS`, which is exactly the
 
 The database role alone is not the boundary. Repair jobs run as their own Linux user so they cannot read the application password from the environment of a concurrent `pwc-cron` job (same-user `/proc/<pid>/environ`), and the launcher replaces the application login with the repair login. A job joins `CRON_REPAIR_JOBS` only if its writes stay off taxonomy and none of its owned source is imported by code that runs as the application role; `backend/tests/deployment/test_cron_repair_role.py` enforces the import rule, which is why `update_hot_github_trending` (it imports the trending-score scripts) runs as the repair identity too.
 
-Code: `backend/services/autonomous_cron_operator.py::build_cron_repair_contracts`, `deploy/cron_launcher.py::cron_repair_environment`
+Code: `backend/services/autonomous/cron_operator.py::build_cron_repair_contracts`, `deploy/cron_launcher.py::cron_repair_environment`
+
+## Services are grouped into domain packages
+
+`backend/services/` was a flat folder of several hundred modules, which hid the real groupings. Modules that form an import cluster live in a package named for the domain (`leaderboard_sync/`, `paper_thumbnails/`, `x_social/`, `curation/`, `autonomous/`, `papers/`, `github_issues/`, `pending_edits/`, `cron/`, `chat_provider_gateway/`), and drop the prefix or `_service` suffix the package name already says. Moves use `git mv` and update every importer, patch target, ownership path and doc reference in the same release, so old module paths are deleted rather than re-exported. A thin re-export shim is kept only when an external or image-pinned consumer cannot be updated in that release, and such a shim is listed here. A moved module that locates repository files from `Path(__file__)` gains one parent level. The thumbnail package is `paper_thumbnails/` because the repository ignores every `thumbnails/` directory.
+
+Code: `backend/services/leaderboard_sync/__init__.py`, `backend/services/paper_thumbnails/__init__.py`, `backend/services/x_social/__init__.py`, `backend/services/github_issues/__init__.py`, `backend/services/pending_edits/__init__.py`

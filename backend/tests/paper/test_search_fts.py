@@ -12,6 +12,7 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.engine import make_url
 from sqlalchemy.orm import sessionmaker
 
+from backend.services.papers.list_query import PaperListQuery
 from backend.config import get_settings
 from backend.database.connection import get_database_session
 from backend.database.migrations.backfill_paper_search_vector import (
@@ -31,9 +32,9 @@ from backend.models.database import (
     Task as DBTask,
 )
 from backend.models.papers import PaperReferenceQuery
-from backend.services.paper_reference_service import PaperReferenceService
-from backend.services.paper_retrieval_service import PaperRetrievalService
-from backend.services.paper_service import PaperService
+from backend.services.papers.references import PaperReferenceService
+from backend.services.papers.retrieval import PaperRetrievalService
+from backend.services.papers.service import PaperService
 
 
 MIGRATIONS = Path(__file__).parents[2] / "database" / "migrations"
@@ -158,7 +159,7 @@ def add_paper(session, **overrides):
 
 
 def search(session, query, limit=10, mode="keyword"):
-    service = PaperService(session)._retrieval_service()
+    service = PaperRetrievalService(session)
     service.settings.paper_search_mode = mode
     return service.search_papers(query, limit)
 
@@ -702,7 +703,7 @@ def test_fts_candidate_limit_preserves_citation_date_and_id_ties(session_factory
                 is_latest_version=latest,
             )
         session.commit()
-        retrieval = PaperService(session)._retrieval_service()
+        retrieval = PaperRetrievalService(session)
         for limit in (1, 2, 4):
             assert [p.id for p in retrieval._search_papers_fts("ranking", limit)] == [
                 40,
@@ -718,7 +719,7 @@ def test_fts_candidate_limit_deduplicates_author_and_identity_lanes(session_fact
         exact.authors.extend([DBAuthor(name="Quasar"), DBAuthor(name="Quasar")])
         lexical = add_paper(session, title="Other Quasar Work", citation_count=999)
         session.commit()
-        retrieval = PaperService(session)._retrieval_service()
+        retrieval = PaperRetrievalService(session)
         assert [p.id for p in retrieval._search_papers_fts("quasar", 2)] == [
             exact.id,
             lexical.id,
@@ -787,7 +788,7 @@ def test_exact_method_entity_promotes_source_paper_in_every_mode(
         session.add(PaperMethod(paper_id=followup.id, method_id=method.id))
         session.commit()
 
-        service = PaperService(session)._retrieval_service()
+        service = PaperRetrievalService(session)
         monkeypatch.setattr(
             service, retrieval_method, lambda _query, _limit, **_kwargs: [followup]
         )
@@ -836,7 +837,7 @@ def test_official_filter_applies_before_method_promotion_and_truncation(
         )
         session.commit()
 
-        service = PaperService(session)._retrieval_service()
+        service = PaperRetrievalService(session)
         monkeypatch.setattr(
             service,
             "_search_papers_fts",
@@ -882,7 +883,7 @@ def test_date_filter_drops_out_of_range_promotion_without_underfilling(
         )
         session.commit()
 
-        service = PaperService(session)._retrieval_service()
+        service = PaperRetrievalService(session)
         monkeypatch.setattr(
             service,
             "_search_papers_fts",
@@ -920,7 +921,7 @@ def test_method_full_name_and_origin_intent_resolve_without_query_rules(
         )
         session.commit()
 
-        service = PaperService(session)._retrieval_service()
+        service = PaperRetrievalService(session)
         assert service.search_papers("Patch-Based Recognizer", mode="keyword")[
             0
         ].id == str(source.id)
@@ -1026,7 +1027,7 @@ def test_ambiguous_taxonomy_alias_does_not_force_a_canonical_paper(
         )
         session.commit()
 
-        service = PaperService(session)._retrieval_service()
+        service = PaperRetrievalService(session)
         monkeypatch.setattr(
             service,
             "_search_papers_fts",
@@ -1202,7 +1203,7 @@ def test_fuzzy_title_repair_is_shared_by_every_search_mode(
         )
         session.commit()
 
-        service = PaperService(session)._retrieval_service()
+        service = PaperRetrievalService(session)
         monkeypatch.setattr(
             service, retrieval_method, lambda _query, _limit, **_kwargs: [baseline]
         )
@@ -1241,15 +1242,17 @@ def test_search_and_list_filter_by_source(session_factory):
 
         service = PaperService(session)
         for source, expected in (("arxiv", arxiv), ("external", external)):
-            page = service.search_papers_page(
+            page = PaperRetrievalService(session).search_papers_page(
                 "sparse attention", mode="keyword", source=source
             )
             assert [paper.id for paper in page.results] == [str(expected.id)]
             assert page.applied_filters == {"source": source}
-            listing = service.get_papers(source=source)
+            listing = service.get_papers(PaperListQuery(source=source))
             assert [paper.id for paper in listing.results] == [str(expected.id)]
             assert listing.applied_filters["source"] == source
-        both = service.search_papers_page("sparse attention", mode="keyword")
+        both = PaperRetrievalService(session).search_papers_page(
+            "sparse attention", mode="keyword"
+        )
         assert len(both.results) == 2
 
         client = TestClient(create_app())

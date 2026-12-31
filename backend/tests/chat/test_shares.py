@@ -27,6 +27,9 @@ class _Result:
     def scalar_one_or_none(self):
         return self.value
 
+    def one_or_none(self):
+        return self.value
+
     def scalars(self):
         return self
 
@@ -35,10 +38,9 @@ class _Result:
 
 
 class _ShareDB:
-    def __init__(self, session, messages, *, private_paper_artifact=None):
+    def __init__(self, session, messages):
         self.session = session
         self.source_messages = messages
-        self.private_paper_artifact = private_paper_artifact
         self.share = None
         self.queries: list[str] = []
 
@@ -54,8 +56,6 @@ class _ShareDB:
             return _Result(None)
         if "FROM chat_messages" in sql:
             return _Result(values=self.source_messages)
-        if "FROM chat_artifacts" in sql:
-            return _Result(self.private_paper_artifact)
         if "FROM chat_shares" in sql:
             return _Result(self.share)
         raise AssertionError(sql)
@@ -148,28 +148,6 @@ def test_create_or_refresh_retains_capability_and_replaces_owned_snapshot():
     assert refreshed.updated_at >= created.created_at
 
 
-def test_share_serializes_with_private_paper_creation_before_querying_artifacts():
-    session = _session()
-    db = _ShareDB(session, [_row(1)])
-    db.bind = SimpleNamespace(dialect=SimpleNamespace(name="postgresql"))
-
-    ChatShareService(db, get_settings()).create_or_refresh(
-        ChatOwner(hf_user_id="hf-owner", hf_username="owner"), session.id
-    )
-
-    lock_index = next(
-        index
-        for index, query in enumerate(db.queries)
-        if "pg_advisory_xact_lock" in query
-    )
-    artifact_index = next(
-        index
-        for index, query in enumerate(db.queries)
-        if "FROM chat_artifacts" in query
-    )
-    assert lock_index < artifact_index
-
-
 def test_only_immutable_subject_owner_can_create_share():
     session = _session()
     service = ChatShareService(_ShareDB(session, [_row(1)]), get_settings())
@@ -203,46 +181,6 @@ def test_private_message_purge_cannot_change_stored_public_snapshot():
     assert share.messages == stored_messages
 
 
-def test_private_paper_chats_fail_closed_before_a_share_can_capture_turn_text():
-    """Paper-turn output can quote manuscript context, so it is never shareable."""
-    paper_id = uuid.uuid4()
-    version_id = uuid.uuid4()
-    row = _row(
-        1,
-        role="assistant",
-        content="I prepared a draft with PRIVATE-PAPER-CANARY.",
-        display_blocks=[
-            {"kind": "reasoning", "text": "PRIVATE-PAPER-CANARY"},
-            {
-                "kind": "artifact",
-                "schema_version": 1,
-                "scope": "owner",
-                "artifact_id": str(paper_id),
-                "version_id": str(version_id),
-                "identifier": "latex-paper",
-                "version": 2,
-                "artifact_kind": "latex_paper",
-                "title": "Private manuscript",
-                "status": "ready",
-                "preview_mime": "application/pdf",
-                "source_language": "latex",
-                "total_bytes": 2048,
-            },
-        ],
-    )
-    db = _ShareDB(_session(), [row], private_paper_artifact=paper_id)
-
-    with pytest.raises(ChatServiceError) as exc_info:
-        ChatShareService(db, get_settings()).create_or_refresh(
-            ChatOwner(hf_user_id="hf-owner", hf_username="owner"), db.session.id
-        )
-
-    assert exc_info.value.code == "paper_share_disabled"
-    assert db.share is None
-    assert "PRIVATE-PAPER-CANARY" not in str(getattr(db.share, "messages", []))
-    assert str(version_id) not in str(getattr(db.share, "messages", []))
-
-
 @pytest.mark.parametrize(
     ("session", "messages", "code"),
     [(_session(busy=True), [_row(1)], "session_busy"), (_session(), [], "empty_chat")],
@@ -257,10 +195,13 @@ def test_create_share_rejects_busy_and_empty_chats(session, messages, code):
 
 
 class _PublicDB:
-    def __init__(self, share):
+    def __init__(self, share, primary_paper=None):
         self.share = share
+        self.primary_paper = primary_paper
 
     def execute(self, statement):
+        if "FROM papers JOIN chat_sessions" in str(statement):
+            return _Result(self.primary_paper)
         assert "FROM chat_shares" in str(statement)
         params = statement.compile().params
         requested = next(iter(params.values()), None)
@@ -383,11 +324,38 @@ def test_public_projection_preserves_bounded_blocks_and_omits_private_fields():
         "model",
         "model_label",
         "model_provider",
+        "primary_paper",
         "messages",
     }
+    assert payload["primary_paper"] is None
     assert "title" not in payload
     assert str(user_id) not in serialized
     assert str(assistant_id) not in serialized
+
+
+def test_public_share_exposes_reader_paper():
+    db = _ShareDB(_session(), [_row(1)])
+    share = ChatShareService(db, get_settings()).create_or_refresh(
+        ChatOwner(hf_user_id="hf-owner", hf_username="owner"), db.session.id
+    )
+    arxiv = SimpleNamespace(id=7, arxiv_id="2501.00001", title="Reader paper")
+    external = SimpleNamespace(id=98584, arxiv_id=None, title="External paper")
+
+    detail = ChatShareService(_PublicDB(share, arxiv), get_settings()).get_public(
+        str(share.id)
+    )
+    assert detail.primary_paper.model_dump() == {
+        "id": "7",
+        "route_id": "2501.00001",
+        "title": "Reader paper",
+        "arxiv_id": "2501.00001",
+    }
+
+    detail = ChatShareService(_PublicDB(share, external), get_settings()).get_public(
+        str(share.id)
+    )
+    assert detail.primary_paper.route_id == "98584"
+    assert detail.primary_paper.arxiv_id is None
 
 
 @pytest.mark.parametrize("status", ["error", "interrupted"])
@@ -432,6 +400,7 @@ def test_public_route_sets_no_store_without_an_authentication_dependency():
     now = datetime.now(UTC)
     share = SimpleNamespace(
         id=uuid.uuid4(),
+        chat_session_id=uuid.uuid4(),
         snapshot_version=1,
         created_at=now,
         updated_at=now,
@@ -451,6 +420,7 @@ def test_public_http_get_is_anonymous_and_no_store(monkeypatch):
     now = datetime.now(UTC)
     share = SimpleNamespace(
         id=uuid.uuid4(),
+        chat_session_id=uuid.uuid4(),
         snapshot_version=1,
         created_at=now,
         updated_at=now,

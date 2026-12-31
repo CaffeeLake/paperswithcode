@@ -39,16 +39,16 @@ from backend.services.chat_provider_gateway.ledgers import (
     OpenRouterFundedLedger,
     UserBilledLedger,
 )
-from backend.services.hf_inference_billing_service import HfInferenceCredential
-from backend.services.openrouter_byok_service import (
+from backend.services.chat_spend.hf_inference_billing import HfInferenceCredential
+from backend.services.chat_spend.openrouter_byok import (
     OpenRouterBYOKService,
     OpenRouterCredentialUnavailable,
 )
-from backend.services.openrouter_usage_extractor import (
+from backend.services.chat_spend.openrouter_usage_extractor import (
     ExtractedOpenRouterUsage,
     OpenRouterUsageExtractor,
 )
-from backend.services.openrouter_user_budget_service import (
+from backend.services.chat_spend.openrouter_user_budget import (
     opaque_owner,
 )
 
@@ -443,16 +443,6 @@ class AnthropicMessagesProtocol:
             credential=credential,
             bill_to=bill_to,
             ledger=ledger,
-            trace_fields={
-                "model": model,
-                "provider_mode": provider_mode,
-                "reasoning_effort": effort,
-                "routing_policy": (
-                    settings.chat_openrouter_routing_policy
-                    if settings.chat_openrouter_routing_enabled
-                    else "throughput"
-                ),
-            },
             stream=bool(payload.get("stream")),
         )
 

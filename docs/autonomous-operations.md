@@ -82,8 +82,8 @@ minute, `backend/scripts/monitor_chat_operational_alerts.py`) runs a content-fre
 aggregate check every 15 minutes over the user turns that finished in the
 window. It takes each outcome from `chat_turn_latency.terminal_status` and the
 user row's `error_code`, so editing a prompt later does not change it. It reads
-no prompt or answer text and no longer depends on Langfuse, which stopped
-receiving chat observations when Trackio replaced it. User stops and per-user
+no prompt or answer text and does not depend on any trace store; chat exports no
+traces, and PostgreSQL is the record. User stops and per-user
 limits (`context_too_large`, OpenAI user concurrency, rate, and budget limits) do
 not count as failures. A window alerts when:
 
@@ -216,7 +216,7 @@ control-plane incident.
 ## Rollout and rollback
 
 All operator mutation switches remain off until their acceptance evidence
-(`backend/services/autonomous_acceptance_service.py`) is in the immutable admin
+(`backend/services/autonomous/acceptance.py`) is in the immutable admin
 run history. Submission review requires seven days of
 shadow comparisons. CRON requires each deterministic failure/recovery drill.
 Chat requires the exact staging-qualified scalable baseline and every provider,

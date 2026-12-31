@@ -7,6 +7,16 @@ from those modules in new code; this module only keeps existing
 """
 
 from backend.models.tasks import Task as Task
+from backend.models.api_keys import (
+    ApiKeyCreated as ApiKeyCreated,
+    ApiKeyCreateRequest as ApiKeyCreateRequest,
+    ApiKeyList as ApiKeyList,
+    ApiKeyView as ApiKeyView,
+    ApiQuotaAccountUpdate as ApiQuotaAccountUpdate,
+    ApiQuotaAccountView as ApiQuotaAccountView,
+    ApiQuotaLimits as ApiQuotaLimits,
+    ApiQuotaOverrides as ApiQuotaOverrides,
+)
 from backend.models.public_api import (
     DatasetTasks as DatasetTasks,
     LeaderboardMetric as LeaderboardMetric,
@@ -117,6 +127,7 @@ from backend.models.curation import (
     CurationLink as CurationLink,
     CurationTraceFinalizeRequest as CurationTraceFinalizeRequest,
     CurationTracePreapplyRequest as CurationTracePreapplyRequest,
+    CurationThumbnailSource as CurationThumbnailSource,
     EnrichPaperMutation as EnrichPaperMutation,
     ExternalPaperProposal as ExternalPaperProposal,
     ModelReleaseProposal as ModelReleaseProposal,
@@ -205,6 +216,7 @@ from backend.models.research import (
     FeaturedTopicPaper as FeaturedTopicPaper,
     FollowView as FollowView,
     FollowerVisibilityUpdate as FollowerVisibilityUpdate,
+    PaperTopic as PaperTopic,
     PopularFollow as PopularFollow,
     PublicTopicView as PublicTopicView,
     ResearchEntry as ResearchEntry,

@@ -13,18 +13,25 @@ from pathlib import Path
 
 from backend.config import get_settings
 from backend.database.connection import get_database_session
-from backend.services.codex_add_evals_service import CanaryDispatchFailed
+from backend.services.curation.job_policy import CanaryDispatchFailed
 from backend.models.database import PaperCurationJob
-from backend.services.curation_trace_service import CurationTraceService
+from backend.services.curation.traces import CurationTraceService
 from backend.services.external_paper_curation_service import (
+    THUMBNAIL_ARTWORK_DAILY_CAP,
     backfill_external_paper_curation,
+    enqueue_missing_thumbnail_artwork,
+    enqueue_trending_thumbnail_artwork,
+    retry_failed_thumbnail_handoffs,
 )
 from backend.services.hf_daily_curation_service import (
     CurationRetryConflict,
     HFDailyCurationService,
 )
+from backend.services.papers.service import PaperService
+from backend.services.papers.trending_rank import trending_week_window
 
 JOB_NAME = "enqueue_hf_daily_paper_curation"
+TRENDING_ARTWORK_TOP = 50
 PROCESSED_KEYS = (
     "created",
     "retried",
@@ -32,6 +39,17 @@ PROCESSED_KEYS = (
     "released_markdown_ready",
     "released_admin_markdown_ready",
 )
+
+
+def trending_paper_ids(db) -> list[int]:
+    papers = PaperService(db)
+    week_start, week_end = trending_week_window(datetime.now(timezone.utc).date())
+    this_week = papers.trending_paper_ids(
+        TRENDING_ARTWORK_TOP, published_after=week_start, published_before=week_end
+    )
+    return list(
+        dict.fromkeys(this_week + papers.trending_paper_ids(TRENDING_ARTWORK_TOP))
+    )
 
 
 def cron_logger() -> logging.Logger | None:
@@ -108,6 +126,13 @@ def main() -> int:
         help="queue curation for external papers created in the last DAYS "
         "days that never had a curation job (bounded by --limit, default 20)",
     )
+    action.add_argument(
+        "--queue-thumbnail-artwork",
+        action="store_true",
+        help="queue top-trending external papers without a thumbnail to an "
+        "artwork agent first, then the backlog (at most --limit per 24 hours, "
+        f"default {THUMBNAIL_ARTWORK_DAILY_CAP})",
+    )
     parser.add_argument("--reason")
     args = parser.parse_args()
     session = get_database_session()
@@ -121,6 +146,22 @@ def main() -> int:
                 db,
                 days=args.backfill_external_days,
                 limit=args.limit or 20,
+                dry_run=args.dry_run,
+                settings=service.settings,
+            )
+            if not args.dry_run:
+                service.job_service.dispatch_next(db, service.settings)
+        elif args.queue_thumbnail_artwork:
+            result = enqueue_trending_thumbnail_artwork(
+                db,
+                trending_paper_ids(db),
+                dry_run=args.dry_run,
+                settings=service.settings,
+            )
+            result |= retry_failed_thumbnail_handoffs(db, dry_run=args.dry_run)
+            result |= enqueue_missing_thumbnail_artwork(
+                db,
+                daily_cap=args.limit or THUMBNAIL_ARTWORK_DAILY_CAP,
                 dry_run=args.dry_run,
                 settings=service.settings,
             )

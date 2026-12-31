@@ -25,16 +25,16 @@ from backend.models.database import (
     PaperRelation,
 )
 from backend.services import model_release_signal_service as signals
-from backend.services.codex_add_evals_service import (
+from backend.services.curation.job_policy import (
     RADAR_POLICY_VERSION,
     RADAR_TRIGGER,
-    CodexPaperJobService,
 )
-from backend.services.codex_curation_callback_service import (
+from backend.services.papers.curation_jobs import CodexPaperJobService
+from backend.services.curation.callback_service import (
     CodexCurationCallbackService,
 )
-from backend.services.curation_autonomy import curation_primary_authorization
-from backend.services.autonomous_capabilities import (
+from backend.services.curation.autonomy import curation_primary_authorization
+from backend.services.autonomous.capabilities import (
     CAPABILITY_RESOURCE_KINDS,
     Capability,
     ResourceKind,
@@ -275,6 +275,64 @@ def fake_external(monkeypatch):
         (
             "http://www.kimi.com/blog/kimi-k3-1-pro",
             ["Moonshot AI", "Kimi K3.1 Pro"],
+            None,
+            False,
+        ),
+        ("https://github.com/QwenLM/Qwen4", ["Alibaba", "Qwen4-35B-A3B"], None, True),
+        (
+            "https://huggingface.co/Qwen/Qwen4-35B-A3B",
+            ["Alibaba", "Qwen4-35B-A3B"],
+            None,
+            True,
+        ),
+        ("https://qwen.ai/blog?id=qwen4-max", ["Alibaba", "Qwen4-Max"], None, True),
+        (
+            "https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF",
+            ["Alibaba", "Qwen4-35B-A3B"],
+            None,
+            False,
+        ),
+        (
+            "https://huggingface.co/bartowski/Qwen_Qwen4-35B-A3B-GGUF",
+            ["Alibaba", "Qwen4-35B-A3B"],
+            None,
+            False,
+        ),
+        ("https://qwennews.com/qwen4", ["Alibaba", "Qwen4-35B-A3B"], None, False),
+        ("https://qwen-news.com/qwen4", ["Alibaba", "Qwen4-35B-A3B"], None, False),
+        (
+            "https://huggingface.co/qwen-news/Qwen4-35B-A3B",
+            ["Alibaba", "Qwen4-35B-A3B"],
+            None,
+            False,
+        ),
+        ("https://kimi-news.com/kimi-k3", ["Moonshot AI", "Kimi K3"], None, False),
+        ("https://allenai-news.org/molmoweb-2", ["Ai2", "MolmoWeb 2"], None, False),
+        ("https://z.ai/blog/glm-5.4", ["Z.ai", "GLM-5.4"], None, True),
+        ("https://github.com/zai-org/GLM-5", ["Zhipu AI", "GLM-5.4"], None, True),
+        ("https://zainews.com/glm-5-4", ["Z.ai", "GLM-5.4"], None, False),
+        (
+            "https://www.nc-ai.com/ko/newsroom/press/nc-ai-3b-sota",
+            ["NC AI", "VAETKI Vision 3B"],
+            None,
+            True,
+        ),
+        ("https://github.com/allenai/molmoweb", ["Ai2", "MolmoWeb 2"], None, True),
+        (
+            "https://huggingface.co/ai-sage/GigaChat3.5-Omni-432B-A28B",
+            ["Sber", "GigaChat 3.5 Omni"],
+            None,
+            True,
+        ),
+        (
+            "https://mlllm.io/news/3930-gigachat-omni",
+            ["Sber", "GigaChat 3.5 Omni"],
+            None,
+            False,
+        ),
+        (
+            "https://huggingface.co/mlx-community/MolmoWeb2-4B-4bit",
+            ["Ai2", "MolmoWeb2-4B"],
             None,
             False,
         ),

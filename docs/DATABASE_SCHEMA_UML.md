@@ -169,6 +169,10 @@ These state tables exist in `public`; most also have staging-owned shadows in
 `auth_sessions` (revocable login sessions) exists only in `public`: production
 is its authority and staging has read-only access through `search_path`.
 
+API keys (`api_keys`, hash-only secrets) and per-account quotas
+(`api_quota_accounts`) are created in both schemas by `add_api_keys.sql`, so
+staging keys and quotas never mix with production ones.
+
 Research follows (`research_follows`, `research_subscriptions`,
 `research_suppressions`, `research_digests`) are created in both schemas by
 `add_research_follows.sql` and `add_research_follows_staging.sql`;
@@ -183,7 +187,7 @@ Chat tables are environment-owned state. Most exist in both `public` and
 | --- | --- |
 | Conversations | `chat_sessions`, `chat_messages`, `chat_shares`, `chat_feedback` |
 | Durable dispatch and capabilities | `chat_turn_jobs`, `chat_turn_event_chunks`, `chat_turn_reservations`, `chat_turn_admission_budgets`, `chat_turn_capabilities`, `chat_turn_latency`, `chat_harness_assignment_audit` |
-| Artifacts and LaTeX | `chat_artifacts`, `chat_artifact_versions`, `chat_shared_artifacts`, `chat_latex_paper_versions`, `chat_latex_paper_figure_blobs`, `chat_latex_paper_figure_references`, `chat_latex_paper_storage_cleanup` |
+| Artifacts | `chat_artifacts`, `chat_artifact_versions`, `chat_shared_artifacts` |
 | Sandbox lifecycle | `chat_sandbox_leases`, `chat_sandbox_pool`, `chat_external_workers`, `chat_external_worker_reservations`, `chat_sandbox_compute_intervals` |
 | Executor registry and transport | `chat_executor_registrations`, `chat_executor_manifests`, `chat_executor_cells`, `chat_executor_shards`, `chat_executor_claims`, `chat_executor_nonces`, `chat_executor_key_revocations`, `chat_executor_rollback_audits`, `chat_executor_transport_circuits`, `chat_executor_transport_alerts` |
 | Qualification evidence | `chat_qualification_scopes`, `chat_qualification_evidence_events` |

@@ -34,29 +34,11 @@ Chat repository tests run on SQLite, which ignores PostgreSQL partial-index pred
 
 Code: `backend/tests/chat/test_feedback_service.py::db`, `backend/tests/chat/test_turn_job_repository.py::test_stale_session_cannot_overwrite_a_newer_committed_terminal`
 
-## Chats with private papers cannot be shared
-
-Model output in a paper turn can legitimately quote failed sources or diagnostics. Rather than attempting to sanitize such output for a public snapshot, any chat with a private paper artifact or paper block is owner-only for its whole lifecycle and share creation is refused.
-
-Code: `backend/services/chat_share_service.py::ChatShareService.create_or_refresh`
-
 ## Closing a live stream leaves durable completion to the coordinator
 
 With durable turn dispatch, the dispatch coordinator owns turn completion. Closing the live stream source before terminal persistence completes only releases admission; it must not mark the turn complete or drop its lease.
 
 Code: `backend/services/chat_stream_service.py::ChatStreamOrchestrator._close`
-
-## Compile reconciliation re-reads each version under the artifact lock
-
-Reconciliation first selects a bounded list of pending versions without locks, then takes the same per-artifact transaction lock used by owner polls and writes before re-reading each version. Another worker may have settled, deleted or reattached the job in between, so decisions are made only on the locked re-read.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService.reconcile_pending_compiles`
-
-## Compile transport failures requeue the version for reconciliation
-
-If fetching a compile result fails with a network error or the compiler restarts, the version is set back to queued with a transport_failure diagnostic instead of being marked failed. The bounded operator reconciliation later retries it, so transient outages never produce false compile failures.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService._compile`
 
 ## Dictation max-model-len 2304 caps sessions at about two minutes
 
@@ -88,23 +70,11 @@ When checking durable cancellation during error handling, a database error is tr
 
 Code: `backend/services/chat_stream_service.py::ChatStreamOrchestrator._cancel_requested_after_error`
 
-## Feedback export failures never fail the rating
+## Feedback is stored only in PostgreSQL
 
-Chat feedback is stored in PostgreSQL first and that row is the record. Export to the tracing backend is a diagnostic mirror, so any export failure is logged and leaves exported_to unset instead of failing the user's rating request.
+The `chat_feedback` row is the record and is not mirrored to any tracing backend. Its `trace_id` and `exported_to` columns keep values from the former export and stay empty for new ratings.
 
-Code: `backend/services/chat_feedback_service.py::ChatFeedbackService._export`
-
-## Feedback without a trace is stored but not exported
-
-Langfuse scores must attach to a trace. A chat rating whose message has no trace_id is stored in the database only and never exported.
-
-Code: `backend/tests/chat/test_feedback_service.py::test_feedback_is_stored_even_without_trace_correlation`
-
-## Figure blob deletion is deferred until the reference removal commits
-
-Deleting a LaTeX project or version removes figure blob references in the database first and queues storage-prefix cleanup to run only after that transaction commits. A concurrent upload therefore cannot deduplicate onto a blob that is about to be deleted; failed object deletions stay queued for reconcile_storage_cleanup.
-
-Code: `backend/tests/latex_papers/service/test_figures.py::test_deleting_unreferenced_versions_and_project_reclaims_only_orphaned_figures`
+Code: `backend/services/chat_feedback_service.py::ChatFeedbackService.submit`
 
 ## File placeholders are recognized on their own line inside text
 
@@ -151,24 +121,6 @@ Code: `backend/services/chat_file_service.py::estimate_tokens`
 Scheduled execution of the hot GitHub trending update runs on the production host's systemd timer (pwc-cron-update-hot-github-trending.timer). The GitHub Actions workflow keeps only workflow_dispatch for manual recovery and must not regain a schedule, which would run the job twice.
 
 Code: `backend/tests/deployment/test_cron_environment.py::test_hot_workflow_runs_on_the_activated_production_schedule`
-
-## Human source versions become the source head before compiling
-
-When a human saves a LaTeX version, the artifact's source head is advanced before compilation starts. A failed compile therefore remains a durable, repairable version, while the preview continues to show the last successfully compiled PDF.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService.save_human_version`
-
-## LaTeX compiles have a per-owner aggregate budget
-
-Every LaTeX compile starts a fresh paid provider sandbox. On top of per-job limits, each owner may have at most 2 active compiles and 100 compiles per day; repair candidates are capped per failed version, which these version counts bound in turn, so total sandbox spend per owner is bounded.
-
-Code: `backend/services/latex_paper_service.py::_MAX_ACTIVE_COMPILES_PER_OWNER`
-
-## LaTeX paper artifacts track source and preview heads independently
-
-source_head_version_id and preview_head_version_id are independent: a failed LaTeX source keeps the prior successful preview without associating that PDF with the new source. Both stay NULL for legacy and current Posterly rows.
-
-Code: `backend/models/database/chat_artifacts.py::ChatArtifact`
 
 ## LaTeX symbol table is ordered longest name first
 
@@ -250,35 +202,17 @@ The PDF probe applies RLIMIT_AS and RLIMIT_CPU inside the child process rather t
 
 Code: `backend/services/chat_file_probe.py::_main`
 
-## Paper deletion tolerates failed sandbox cancellation
-
-When a LaTeX paper is deleted, pending provider jobs are cancelled best-effort: cancellation errors are logged and ignored. The provider VMs are disposable, and failing the delete would strand the user's chat on an unreachable sandbox.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService._cancel_pending_provider_jobs`
-
 ## Persisted projection shape stays pinned across Pi image changes
 
 Releases that change the Pi image keep an explicit persisted-shape test for the chat projection, so the rollback window always contains two releases whose readers are qualified against the same stored block order.
 
 Code: `backend/tests/chat/test_message_projection.py::test_chat_projection_preserves_sse_block_order`
 
-## Project deletion queries versions instead of the loaded relationship
-
-The SQLAlchemy identity map can still hold already-deleted historical version rows. delete_project queries the durable set of versions from the database so storage cleanup only follows live references.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService.delete_project`
-
 ## Projection mismatches fail closed only for their owner
 
 An expired durable turn whose projection mismatches is recorded and left untouched. Admission fails closed only for the account that owns it, so one corrupt record cannot block admission for other users.
 
 Code: `backend/services/chat_turn_admission_coordinator.py::ChatTurnAdmissionCoordinator._report_projection_mismatch`
-
-## Repair candidates are ephemeral until they compile successfully
-
-Automatic repair attempts are not persisted as durable versions or jobs until a candidate finishes compiling successfully and its preview fits the owner's quota. Any pending per-job sandbox for an unfinished candidate is cancelled, since no durable record exists to reconcile it later, and failed candidates never become durable failed sources.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService.repair_failed_version`
 
 ## SPA shell hiding rule precedes all head links
 
@@ -304,35 +238,17 @@ A public share is a browser-local fork. App blocks in a share get a new random i
 
 Code: `backend/services/chat_share_service.py::_public_blocks`
 
-## Shares and paper creation share an advisory lock
-
-Share creation takes the same pg_advisory_xact_lock key as LaTeX paper creation for the session. A share that starts first is a pre-paper immutable snapshot; a share that starts after a paper insert sees the artifact and fails closed. Changing either key breaks this exclusion.
-
-Code: `backend/services/chat_share_service.py::ChatShareService.create_or_refresh`
-
 ## Stored Posterly cards stay readable when generation is disabled
 
 Posterly artifact flags gate generation only. Historical safe PNG cards already stored remain readable when the generation flags are off, so read paths must not check chat_artifacts_enabled or chat_posterly_enabled.
 
 Code: `backend/chat_configuration/settings.py::ChatArtifactSettings`
 
-## The source-version UUID is the compile idempotency key
-
-Compile jobs are submitted with the immutable source-version UUID as job id. A fresh backend process, a Space restart or a lost/finished dedicated VM can resubmit the same bundle under that id without creating a second logical compile job, so replacing an ended VM is safe.
-
-Code: `backend/services/latex_paper_service.py::LatexPaperService.refresh_compile`, `backend/services/latex_paper_service.py::LatexPaperService._compile`
-
 ## Title generation disables reasoning on OpenRouter
 
 Chat titles are a cosmetic, bounded extraction with a 64-token budget. DeepSeek's low reasoning mode can spend that whole budget before emitting any title text, so OpenRouter title requests set reasoning effort to none.
 
 Code: `backend/services/chat_title_service.py::stream_title`
-
-## Traces carry uploaded-file metadata, not contents
-
-Provider-request traces record only uploaded-file metadata. Audits read file contents from PwC's private store by id, so file contents never go to the tracing backend.
-
-Code: `backend/services/chat_tracing_service.py::start_provider_request_trace`
 
 ## Unreported dictation sessions expire after max length plus grace
 

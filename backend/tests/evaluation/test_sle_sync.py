@@ -26,9 +26,9 @@ from backend.models.database import (
     TaskDataset,
     TaskDatasetMetric,
 )
-from backend.services import sle_sync_service as service
-from backend.services.live_leaderboard_sync import LiveLeaderboardSyncService
-from backend.services.sle_sync_service import (
+from backend.services.leaderboard_sync import sle as service
+from backend.services.leaderboard_sync.engine import LiveLeaderboardSyncService
+from backend.services.leaderboard_sync.sle import (
     BOARD_SPECS,
     BOARDS,
     MODEL_IDENTITIES,
@@ -189,6 +189,13 @@ def test_provisional_scores_and_their_composites_are_skipped():
     assert len(boards["sle-scientific-software-operation"]) == 9
     finished = FIXTURE_TEXT.replace('"status": "in progress",', "")
     assert "Gemini 4 Argon" in _values(_boards(finished)["science-s-last-exam-sle"])
+
+
+@pytest.mark.parametrize("key", ['"leaderboard"', "'leaderboard'"])
+def test_parse_reads_a_quoted_leaderboard_key(key):
+    quoted = FIXTURE_TEXT.replace("leaderboard: {", f"{key}: {{", 1)
+    assert quoted != FIXTURE_TEXT
+    assert _boards(quoted) == _boards()
 
 
 def test_data_bundle_url_finds_the_hashed_bundle():

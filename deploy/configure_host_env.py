@@ -93,10 +93,6 @@ STAGING_RUNTIME_PASSTHROUGH_KEYS = {
     "MODAL_ENVIRONMENT",
     "PWC_CHAT_DEFAULT_BACKEND",
     "PWC_CHAT_LANGFUSE_ENABLED",
-    "PWC_CHAT_TRACKIO_ENABLED",
-    "PWC_CHAT_TRACKIO_URL",
-    "PWC_CHAT_TRACKIO_PROJECT",
-    "PWC_CHAT_TRACKIO_HF_TOKEN",
     "PWC_CHAT_MAX_CONCURRENCY",
     "PWC_CHAT_ALTERNATIVE_MODEL",
     "PWC_CHAT_ALTERNATIVE_MODEL_ENABLED",
@@ -661,8 +657,8 @@ def staging_web_search_values(legacy: dict[str, str]) -> dict[str, str]:
         "PWC_CHAT_WEB_SEARCH_RESULT_COUNT": "5",
         "PWC_CHAT_WEB_SEARCH_MAX_RESULT_BYTES": "16384",
         "PWC_CHAT_WEB_SEARCH_QUERY_MAX_CHARS": "500",
-        "PWC_CHAT_WEB_SEARCH_MONTHLY_WARNING_CALLS": "5000",
-        "PWC_CHAT_WEB_SEARCH_MONTHLY_HARD_CALLS": "6000",
+        "PWC_CHAT_WEB_SEARCH_MONTHLY_WARNING_CALLS": "8000",
+        "PWC_CHAT_WEB_SEARCH_MONTHLY_HARD_CALLS": "10000",
         "PWC_CHAT_WEB_SEARCH_TRANSIENT_COOLDOWN_SECONDS": "60",
         "PWC_CHAT_WEB_SEARCH_DOMAIN_DENYLIST": "",
     }
@@ -1040,12 +1036,6 @@ def staging_chat_pool_values(*, enabled: bool) -> dict[str, str]:
     return values
 
 
-def staging_chat_durable_dispatch_values(*, enabled: bool) -> dict[str, str]:
-    """Toggle only the staging durable-turn compatibility bridge."""
-
-    return {"PWC_CHAT_DURABLE_TURN_DISPATCH_ENABLED": "true" if enabled else "false"}
-
-
 _STAGING_DURABLE_EXTERNAL_QUALIFICATION_ENABLED = {
     "PWC_CHAT_EXTERNAL_PI_READY_REGISTRY_ENABLED": "true",
     "PWC_CHAT_EXTERNAL_PI_RUNTIME_CONTRACT_VERSION": "durable-external-pi-v1",
@@ -1085,7 +1075,6 @@ def staging_durable_external_qualification_values(
         "PWC_CHAT_EXTERNAL_PI_ADMISSION_ENABLED": "false",
         "PWC_CHAT_EXTERNAL_PI_SHADOW_ENABLED": "true",
         "PWC_CHAT_EXTERNAL_PI_SUPERVISOR_ENABLED": "true",
-        "PWC_CHAT_DURABLE_TURN_DISPATCH_ENABLED": "true",
         "PWC_CHAT_MAX_CONCURRENCY": "2",
         "PWC_CHAT_SANDBOX_TOTAL_LIVE_CAP": "3",
         **(
@@ -1140,7 +1129,6 @@ _PRODUCTION_DURABLE_EXTERNAL_ENABLED = {
     "PWC_CHAT_REMOTE_BASH_ENABLED": "true",
     "PWC_CHAT_REMOTE_READ_ENABLED": "true",
     "PWC_CHAT_LAZY_WORKSPACE_ENABLED": "true",
-    "PWC_CHAT_DURABLE_TURN_DISPATCH_ENABLED": "true",
     "PWC_CHAT_EXTERNAL_PI_SHADOW_ENABLED": "true",
     "PWC_CHAT_EXTERNAL_PI_ADMISSION_ENABLED": "true",
     "PWC_CHAT_EXTERNAL_PI_SUPERVISOR_ENABLED": "true",
@@ -1683,12 +1671,6 @@ def main() -> int:
     parser.add_argument("--staging-chat-pool-enable-only", action="store_true")
     parser.add_argument("--staging-chat-pool-disable-only", action="store_true")
     parser.add_argument(
-        "--staging-chat-durable-dispatch-enable-only", action="store_true"
-    )
-    parser.add_argument(
-        "--staging-chat-durable-dispatch-disable-only", action="store_true"
-    )
-    parser.add_argument(
         "--staging-durable-external-qualification-enable-only", action="store_true"
     )
     parser.add_argument(
@@ -2065,44 +2047,6 @@ def main() -> int:
         print(
             f"{'enabled' if enabled else 'disabled'} staging durable external "
             "qualification profile; no service was restarted"
-        )
-        return 0
-    durable_dispatch_modes = (
-        args.staging_chat_durable_dispatch_enable_only,
-        args.staging_chat_durable_dispatch_disable_only,
-    )
-    if any(durable_dispatch_modes):
-        other_modes = [
-            value
-            for key, value in vars(args).items()
-            if key
-            not in {
-                "staging_chat_durable_dispatch_enable_only",
-                "staging_chat_durable_dispatch_disable_only",
-            }
-            and isinstance(value, bool)
-            and value
-        ]
-        if (
-            sum(durable_dispatch_modes) != 1
-            or other_modes
-            or args.confirm is not None
-            or args.codex_jobs_namespace
-            or args.modal_profile
-        ):
-            parser.error(
-                "staging durable dispatch enable/disable must run alone "
-                "without --confirm"
-            )
-        enabled = args.staging_chat_durable_dispatch_enable_only
-        staging = assign(
-            read_lines(CONFIG_ROOT / "staging.env"),
-            staging_chat_durable_dispatch_values(enabled=enabled),
-        )
-        write_env(CONFIG_ROOT / "staging.env", staging, "pwc-staging")
-        print(
-            f"{'enabled' if enabled else 'disabled'} staging chat durable dispatch; "
-            "no service was restarted"
         )
         return 0
     if args.production_codex_image_only:

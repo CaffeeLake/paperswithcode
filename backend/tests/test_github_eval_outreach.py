@@ -3,20 +3,20 @@ import subprocess
 import pytest
 
 from backend.config import get_settings
-from backend.services.github_eval_outreach_catalog import OutreachPaper
-from backend.services.github_eval_outreach_service import (
+from backend.services.github_issues.eval_outreach_catalog import OutreachPaper
+from backend.services.github_issues.eval_outreach_service import (
     OutreachRunner,
     SEARCH_PACE_SECONDS,
     matches_paper,
 )
-from backend.services.github_eval_outreach_state import OutreachState
-from backend.services.github_issue_body_service import (
+from backend.services.github_issues.eval_outreach_state import OutreachState
+from backend.services.github_issues.issue_body_service import (
     GithubIssueDraft,
     ISSUE_TITLE,
     normalize_repository_url,
     parse_github_repository,
 )
-from backend.services.github_issue_publish_service import (
+from backend.services.github_issues.issue_publish_service import (
     GithubApiError,
     _is_excluded_repository,
 )
@@ -453,7 +453,7 @@ def test_post_cap_applies_to_distinct_canonical_repositories(state):
 
 
 def test_http_error_retains_rejection_details_and_retry_headers(monkeypatch):
-    from backend.services.github_issue_publish_service import gh_json
+    from backend.services.github_issues.issue_publish_service import gh_json
 
     response = subprocess.CompletedProcess(
         [],
@@ -472,7 +472,7 @@ def test_http_error_retains_rejection_details_and_retry_headers(monkeypatch):
 
 
 def test_cron_outreach_contract_is_consistent():
-    from backend.services.cron_registry import get_cron_job
+    from backend.services.cron.registry import get_cron_job
     from deploy.cron_launcher import COMMANDS
     from deploy.cron_schedules import TIMERS
 
@@ -510,7 +510,7 @@ def test_cron_outreach_contract_is_consistent():
 def test_permission_403_is_distinct_from_rate_limiting(
     monkeypatch, headers, body, limited
 ):
-    from backend.services.github_issue_publish_service import gh_json
+    from backend.services.github_issues.issue_publish_service import gh_json
 
     response = subprocess.CompletedProcess(
         [],
@@ -570,6 +570,26 @@ def test_forbidden_post_is_a_definitive_rejection_with_cooldown(state):
     assert not state.get("repo:42").get("pending")
     runner(state, github).run()
     assert len(github.posts) == 1
+
+
+def test_unavailable_post_clears_its_checkpoint_and_retries_later(state):
+    github = Github()
+    github.post_error = GithubApiError("Not Found", 404)
+    assert runner(state, github).run()["counts"]["unavailable"] == 1
+    assert not state.get("repo:42").get("pending")
+    github.post_error = None
+    assert "needs_review" not in runner(state, github).run()["counts"]
+    assert len(github.posts) == 1
+    later = OutreachRunner(
+        state,
+        github,
+        lambda: {"lab/code": {1: OutreachPaper(1, "2601.00001v2", True)}},
+        draft,
+        sleep=lambda _: None,
+        now=lambda: 1_000_000 + 2 * 86400,
+    )
+    assert later.run()["counts"]["verified"] == 1
+    assert len(github.posts) == 2
 
 
 def multi_repository_github(count):
@@ -717,7 +737,7 @@ def test_preview_reports_release_comment(tmp_path):
 
 
 def test_release_comment_drops_standalone_introduction():
-    from backend.services.github_eval_outreach_body import render_release_comment
+    from backend.services.github_issues.eval_outreach_body import render_release_comment
 
     url = "https://paperswithcode.co/paper/7"
     body = "\n\n".join(

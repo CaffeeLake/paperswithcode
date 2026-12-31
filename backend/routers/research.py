@@ -20,6 +20,7 @@ from backend.models.research import (
     FollowSuggestions,
     FollowView,
     NewPaperCount,
+    PaperTopic,
     PopularFollow,
     PublicTopicView,
     ResearchFeedEntry,
@@ -33,7 +34,7 @@ from backend.models.research import (
     TopicVisibilityUpdate,
 )
 from backend.routers.auth import decode_request_session
-from backend.services import hf_avatar_service, public_topic_service
+from backend.services import hf_avatar_service, homepage_cards, public_topic_service
 from backend.services import research_follow_service as service
 from backend.services import research_topic_service
 from backend.services.research_delivery_service import (
@@ -55,7 +56,9 @@ def follow_suggestions(response: Response, db: Session = Depends(get_database_se
 @router.get("/research/follows/popular", response_model=list[PopularFollow])
 def popular_follows(response: Response, db: Session = Depends(get_database_session)):
     response.headers["Cache-Control"] = "public, max-age=600"
-    return service.popular(db, datetime.now(timezone.utc))
+    cards, age = homepage_cards.popular_follows.get(db)
+    response.headers["Age"] = str(age)
+    return cards
 
 
 @router.get(
@@ -257,7 +260,9 @@ def topic_matches(
 @router.get("/research/topics/featured", response_model=list[TopicBubble])
 def featured_topics(response: Response, db: Session = Depends(get_database_session)):
     response.headers["Cache-Control"] = "public, max-age=600"
-    return public_topic_service.bubbles(db, datetime.now(timezone.utc))
+    cards, age = homepage_cards.featured_topics.get(db)
+    response.headers["Age"] = str(age)
+    return cards
 
 
 @router.get("/research/avatars/{username}", include_in_schema=False)
@@ -279,6 +284,14 @@ def follower_avatar(username: str, db: Session = Depends(get_database_session)):
             "X-Content-Type-Options": "nosniff",
         },
     )
+
+
+@router.get("/research/papers/{paper_id}/topics", response_model=list[PaperTopic])
+def paper_topics(
+    paper_id: int, response: Response, db: Session = Depends(get_database_session)
+):
+    response.headers["Cache-Control"] = "public, max-age=600"
+    return public_topic_service.paper_topics(db, paper_id)
 
 
 @router.get("/research/topics/{topic_id}", response_model=PublicTopicView)

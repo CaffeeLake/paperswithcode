@@ -246,7 +246,9 @@ a.paper-resource.is-link:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  max-width: calc(100% - 7px);
   margin-left: 7px;
+  overflow: clip;
   vertical-align: -4px;
 }
 .paper-organization-logo {
@@ -353,12 +355,16 @@ a.paper-resource.is-link:focus-visible {
   margin-bottom: 0;
 }
 .paper-sota-measure {
+  width: max-content;
   position: absolute;
   left: -9999px;
   top: 0;
   visibility: hidden;
   white-space: pre;
   pointer-events: none;
+}
+.paper-sota-measure > span > span {
+  display: inline-block;
 }
 .paper-sota-label {
   font-weight: 500;

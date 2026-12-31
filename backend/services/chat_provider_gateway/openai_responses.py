@@ -18,10 +18,10 @@ from sqlalchemy.orm import Session
 
 from backend.config import Settings
 from backend.models.database import ChatTurnCapability
-from backend.services.chat_openai_budget_service import (
+from backend.services.chat_spend.openai_budget import (
     MAX_REQUEST_BYTES as MAX_OPENAI_REQUEST_BYTES,
 )
-from backend.services.chat_openai_usage_extractor import (
+from backend.services.chat_spend.openai_usage_extractor import (
     ExtractedOpenAIUsage,
     OpenAIResponsesUsageExtractor,
     classify_openai_error,
@@ -269,15 +269,6 @@ class OpenAIResponsesProtocol:
                 maximum_output_tokens=maximum_tokens,
                 qualification_scope_id=qualification_scope_claim(row, db, settings),
             ),
-            trace_fields={
-                "model": settings.chat_openai_model,
-                "public_model_id": row.model,
-                "provider_mode": "openai_funded",
-                "reasoning_effort": reasoning_effort,
-                "routing_policy": "direct",
-                "service_tier": "default",
-                **({"user_files": files.trace} if files.trace else {}),
-            },
         )
 
     def upstream_headers(

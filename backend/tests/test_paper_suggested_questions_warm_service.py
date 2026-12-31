@@ -5,7 +5,8 @@ from types import SimpleNamespace
 
 import httpx
 
-from backend.services import paper_suggested_questions_warm_service as warm
+from backend.services.papers.list_query import PaperListQuery
+from backend.services.papers import suggested_questions_warm as warm
 
 FRONTEND = Path(__file__).resolve().parents[2] / "frontend" / "src"
 
@@ -21,9 +22,9 @@ def test_visible_paper_ids_follow_home_then_busiest_entity_pages(monkeypatch):
         def __init__(self, _db):
             pass
 
-        def get_papers(self, **kwargs):
-            home_calls.append(kwargs)
-            return _feed(*{1: (1, 2), 2: (3,), 3: ()}[kwargs["page"]])
+        def get_papers(self, query):
+            home_calls.append(query)
+            return _feed(*{1: (1, 2), 2: (3,), 3: ()}[query.page])
 
     class Tasks:
         def __init__(self, _db):
@@ -50,13 +51,13 @@ def test_visible_paper_ids_follow_home_then_busiest_entity_pages(monkeypatch):
     )
 
     assert warm.visible_paper_ids(None, date(2026, 10, 15)) == [1, 2, 3, 10, 12, 11]
-    assert home_calls[0] == {
-        "page": 1,
-        "page_size": 30,
-        "order_by": "trending",
-        "start_date": date(2026, 10, 9),
-        "end_date": date(2026, 10, 15),
-    }
+    assert home_calls[0] == PaperListQuery(
+        page=1,
+        page_size=30,
+        order_by="trending",
+        start_date=date(2026, 10, 9),
+        end_date=date(2026, 10, 15),
+    )
 
 
 class FakeSession:
@@ -112,7 +113,8 @@ def test_warm_generates_missing_papers_in_order_up_to_limit(monkeypatch):
 
 def test_feed_defaults_match_the_frontend():
     feed_view = (FRONTEND / "views" / "FeedView.tsx").read_text()
-    assert f"const FEED_PAGE_SIZE = {warm.HOME_PAGE_SIZE};" in feed_view
+    trending = (FRONTEND / "lib" / "api" / "trendingFeed.ts").read_text()
+    assert f"page_size: {warm.HOME_PAGE_SIZE}," in trending
     assert 'mode === "trending" ? "week" : "month"' in feed_view
 
     date_range = (FRONTEND / "lib" / "paperDateRange.ts").read_text()
